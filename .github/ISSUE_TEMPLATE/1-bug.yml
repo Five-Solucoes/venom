@@ -43,7 +43,7 @@ body:
     attributes:
       label: Versão do Venom
       description: Aperte Ctrl+Shift+A e escolha "Venom - Procurar atualização".
-      placeholder: 0.21.0
+      placeholder: 0.22.0
     validations: { required: true }
   - type: dropdown
     id: windows
