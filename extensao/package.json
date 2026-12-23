@@ -2,7 +2,7 @@
   "name": "venom",
   "displayName": "Venom",
   "description": "Agente de programação local na lateral do editor, com aprovação antes de alterar arquivos ou rodar comandos.",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "publisher": "five",
   "private": true,
   "license": "UNLICENSED",
@@ -230,6 +230,16 @@
         "command": "venom.update",
         "title": "Procurar atualização",
         "category": "Venom"
+      },
+      {
+        "command": "venom.review",
+        "title": "Revisar pull request",
+        "category": "Venom"
+      },
+      {
+        "command": "venom.voice",
+        "title": "Falar pelo microfone",
+        "category": "Venom"
       }
     ],
     "menus": {
@@ -368,6 +378,10 @@
       ]
     },
     "keybindings": [
+      {
+        "key": "ctrl+alt+space",
+        "command": "venom.voice"
+      },
       {
         "command": "venom.focus",
         "key": "ctrl+l",
@@ -873,6 +887,22 @@
           "default": "Five-Solucoes/venom",
           "scope": "application",
           "description": "Repositório do GitHub com as versões do Venom, no formato dono/nome. Vazio desliga o aviso."
+        },
+        "venom.autocomplete.next": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Modelo que prevê a próxima edição. Escolhido em Conexões e modelos. Vazio: desligado."
+        },
+        "venom.voice.model": {
+          "type": "string",
+          "enum": [
+            "small",
+            "turbo"
+          ],
+          "default": "small",
+          "scope": "machine",
+          "description": "Tamanho do Whisper usado para transcrever a voz."
         }
       }
     },
@@ -884,9 +914,8 @@
     ],
     "configurationDefaults": {
       "editor.linkedEditing": true,
-      "emmet.triggerExpansionOnTab": true,
+      "emmet.triggerExpansionOnTab": false,
       "emmet.includeLanguages": {
-        "javascript": "javascriptreact",
         "vue": "html",
         "svelte": "html",
         "astro": "html",
@@ -959,5 +988,8 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/Five-Solucoes/venom"
-  }
+  },
+  "enabledApiProposals": [
+    "inlineCompletionsAdditions"
+  ]
 }
