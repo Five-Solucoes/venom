@@ -13,3 +13,5 @@ input, select { background: var(--vscode-input-background); color: var(--vscode-
 #payhint:empty { display: none; }
 #paid:not(:empty) { margin-top: 12px; }
 .card select { width: 100%; }
+
+#c-mcp > p { margin: -6px 0 10px; } #mcp .add { margin-top: 12px; } #mcp .flow { margin-top: 12px; } textarea { width: 100%; font: 12px/1.5 var(--vscode-editor-font-family); padding: 8px 10px; border-radius: 6px; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, var(--line)); resize: vertical; } textarea:focus-visible { outline: 1px solid var(--vscode-focusBorder); }

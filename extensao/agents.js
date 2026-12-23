@@ -22,7 +22,7 @@ class Hub {
   async show() {
     await this.ctx.globalState.update("telaAgentes", true); if (this.panel) return this.panel.reveal();
     const p = (this.panel = vscode.window.createWebviewPanel("venom.agentes", "Agentes", vscode.ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true })); p.iconPath = vscode.Uri.joinPath(this.ctx.extensionUri, "media", "icon.png");
-    p.onDidDispose(() => { this.active?.detach(p.webview); this.active = null; this.panel = null; if (!this.leaving) this.ctx.globalState.update("telaAgentes", false); });
+    const own = p.webview; p.onDidDispose(() => { this.active?.detach(own); this.active = null; this.panel = null; if (!this.leaving) this.ctx.globalState.update("telaAgentes", false); });
     p.webview.onDidReceiveMessage((m) => this.on(m).catch((e) => (this.active ? this.active.post({ t: "fail", v: e.message }) : vscode.window.showErrorMessage("Venom: " + e.message))));
     this.main.page(p.webview, true); for (const c of ["workbench.action.closeSidebar", "workbench.action.closePanel", "workbench.action.closeAuxiliaryBar"]) vscode.commands.executeCommand(c).then(undefined, () => {});
   }

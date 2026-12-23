@@ -11,6 +11,10 @@ O instalador ainda não tem assinatura digital, então o Windows mostra um aviso
 ## O que ele faz
 
 - **Agentes** que leem, editam e testam o projeto. Vários ao mesmo tempo, cada um na sua cópia. Você mantém ou desfaz.
+- **Tab que prevê a próxima edição:** mude um nome e vá aceitando as outras trocas só com Tab. O modelo roda no seu PC.
+- **Voz:** fale com Ctrl+Alt+Espaço e ouça as respostas. O Whisper transcreve no seu PC, sem internet.
+- **Ferramentas de fora (MCP):** Context7, Playwright, Notion, Linear, Sentry ou o servidor que você quiser. O agente pede licença antes de usar cada ferramenta.
+- **Revisor de pull request:** aponta problemas no código e só publica no GitHub os comentários que você escolher.
 - **IA no PC e na nuvem:** Ollama, OpenCode Go, Gemini, Z.ai, OpenRouter, Anthropic, OpenAI, xAI, DeepSeek, Mistral ou qualquer API compatível.
 - **Linguagens:** React, Node, TypeScript, PHP e Laravel prontos. Vue, Python, Go, Java, C#, Rust e outras completas com um clique.
 - **Atalhos do PhpStorm ou do VS Code.** Ctrl+B vai para a função; Shift duas vezes busca em tudo.

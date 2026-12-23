@@ -1,0 +1,1 @@
+{ "name": "venom-voz", "private": true, "dependencies": { "@fugood/whisper.node": "1.1.3", "@fugood/node-whisper-win32-x64": "1.1.3", "@fugood/node-whisper-win32-x64-vulkan": "1.1.3" } }

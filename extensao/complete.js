@@ -20,6 +20,16 @@ class Complete {
     const pick = c.selectedCompletionInfo, all = doc.getText(), at = doc.offsetAt(pos), before = pick ? all.slice(0, doc.offsetAt(pick.range.start)) + pick.text : all.slice(0, at), after = all.slice(at), line = doc.lineAt(pos).text, rest = line.slice(pos.character), give = (t) => [new vscode.InlineCompletionItem((pick?.text || "") + t, pick ? pick.range : new vscode.Range(pos, pos))];
     // Continua digitando o que já estava sugerido: mostra o resto na hora, sem chamar o modelo.
     const l = this.last; if (l && l.uri === String(doc.uri) && before.startsWith(l.before) && after === l.after) { const typed = before.slice(l.before.length); if (l.text.startsWith(typed) && l.text.length > typed.length) return give(l.text.slice(typed.length)); }
+    // Com o modelo de próxima edição instalado, ele responde primeiro. Sem mudanças recentes para se basear, segue o autocompletar comum.
+    const nx = this.h.next; if (nx?.on() && !(auto && this.h.busy())) {
+      await new Promise((ok) => { const k = setTimeout(ok, auto ? 130 : 0); token.onCancellationRequested(() => { clearTimeout(k); ok(); }); }); if (token.isCancellationRequested) return;
+      try {
+        // A conta continua mesmo se o editor desistir do pedido (a lista de sugestões abre e fecha a toda hora). Quando sai, ele pede de novo.
+        const f = nx.fly(doc, pos), gone = new Promise((ok) => token.onCancellationRequested(() => ok("gone"))), r = await Promise.race([f.p, gone]);
+        if (r === "gone") { if (!f.told) { f.told = true; f.p.then((x) => { const e = vscode.window.activeTextEditor; if (x && nx.fl === f && e?.document === doc && e.selection.isEmpty && e.selection.active.isEqual(pos)) vscode.commands.executeCommand("editor.action.inlineSuggest.trigger"); }, () => {}); } return; }
+        if (pick) return; if (r) { if (r.ghost !== undefined) this.last = { uri: String(doc.uri), before, after, text: r.ghost }; return [nx.item(doc, r)]; } if (nx.hist.list.length || nx.hist.last) return;
+      } catch (e) { if (/abort/i.test(e.name + e.message)) return; nx.fail = Date.now() + 60000; this.h.log("tab: " + e.message.slice(0, 120)); return; }
+    }
     if (auto) { if (/[\w$]/.test(rest) || this.h.busy() || Date.now() < this.fail) return; if (!line.slice(0, pos.character).trim() && !before.trimEnd()) return; await new Promise((ok) => { const k = setTimeout(ok, 220); token.onCancellationRequested(() => { clearTimeout(k); ok(); }); }); if (token.isCancellationRequested) return; if (Date.now() - this.hot > 28 * 60000) { await this.warm(); if (token.isCancellationRequested || !this.hot) return; } }
     const ac = new AbortController(), sub = token.onCancellationRequested(() => ac.abort()), t0 = Date.now(), k = setTimeout(() => { this.hot = 0; ac.abort(); }, auto ? 6000 : 60000);
     try {
