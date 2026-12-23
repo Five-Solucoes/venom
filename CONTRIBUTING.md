@@ -28,4 +28,5 @@ Na pasta `extensao`, rode `npx @vscode/vsce package --no-dependencies --skip-lic
 ## Publicar uma versão (administradores)
 
 1. Mude a versão em `extensao/keys.js`, rode `node extensao/keys.js` e junte na `main`.
-2. Crie a etiqueta `vX.Y.Z` nesse commit. O GitHub monta o instalador e publica. O Venom avisa quem já usa.
+2. Em [Releases](https://github.com/Five-Solucoes/venom/releases/new), crie a etiqueta `vX.Y.Z`, escreva o que mudou, marque **Set as a pre-release** e publique.
+3. Em uns 10 minutos o GitHub testa, monta o instalador, anexa e torna a versão a mais nova. Aí o Venom avisa quem já usa.
