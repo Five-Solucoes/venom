@@ -3,6 +3,9 @@
 - VSCodium, baseado no código do VS Code (licença MIT)
 - Agente Pi (licença MIT)
 - Node.js e pacote de idioma português do VS Code (licença MIT)
+- Whisper: whisper.cpp, de Georgi Gerganov, e whisper.node, da BRICKS (licença MIT)
+- Biblioteca oficial do Model Context Protocol (licença MIT)
+- O pedido do Tab segue o formato da biblioteca sweep-autocomplete, da Sweep AI (licença Apache 2.0)
 
 A lista completa de componentes e licenças fica em resources\app\ThirdPartyNotices.txt e LICENSES.chromium.html.
 
@@ -11,6 +14,8 @@ MIT License
 Copyright (c) 2018-present The VSCodium contributors
 Copyright (c) 2018-present Peter Squicciarini
 Copyright (c) 2015-present Microsoft Corporation
+Copyright (c) 2023-2026 The ggml authors
+Copyright (c) Anthropic, PBC
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

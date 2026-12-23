@@ -23,6 +23,7 @@ if ! ls -d base/*language-pack-pt-br* >/dev/null 2>&1; then
 fi
 if [ ! -f node/package/bin/node.exe ]; then T=$(npm pack --silent "node-win-x64@$NODE_V"); tar xzf "$T" -C node; rm "$T"; fi
 (cd motor && npm ci --omit=dev --os=win32 --cpu=x64 --ignore-scripts --no-audit --no-fund)
+(cd voz && npm ci --force --omit=optional --ignore-scripts --no-audit --no-fund)
 npm ci --no-audit --no-fund
 
 node montar.mjs base app ../extensao
