@@ -44,4 +44,10 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$ETIQUETA" instalador/Venom-Setup.exe --repo "$GITHUB_REPOSITORY" --title "Venom ${ETIQUETA#v}" --generate-notes --verify-tag
+        run: |
+          if gh release view "$ETIQUETA" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$ETIQUETA" instalador/Venom-Setup.exe --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$ETIQUETA" --prerelease=false --latest --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$ETIQUETA" instalador/Venom-Setup.exe --repo "$GITHUB_REPOSITORY" --title "Venom ${ETIQUETA#v}" --generate-notes --verify-tag
+          fi
