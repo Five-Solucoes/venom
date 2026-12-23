@@ -105,9 +105,9 @@ async function route(text, signal) {
   const c = cfg(), strong = c.get("strongModel") || c.get("cloudModel"), mode = c.get("routing");
   if (!strong || mode === "fast") return { tier: "fast" };
   if (mode === "strong" || mode === "cloud") return { tier: mode };
+  // Com a nuvem ligada, tudo vai para ela primeiro. O modelo do PC fica para quando você escolher ou não quiser enviar.
+  if (c.get("cloudModel")) return { tier: "cloud", auto: true };
   const r = rules(text); if (r) return { tier: r[0], why: r[1] };
-  // Com a nuvem ligada, o modelo pequeno só fica com perguntas curtas e retoques de aparência. Na dúvida, vai para a nuvem.
-  if (c.get("cloudModel")) { const t = low(text), small = t.length < 160 && !/\n/.test(text.trim()) && /\b(comentario|titulo|cor|texto|console\.log|typo|acento)\b/.test(t) && !/\b(se|quando|caso|erro|valid\w+|busca|testes?)\b/.test(t); return small ? { tier: "fast", why: "ajuste pequeno" } : { tier: "cloud", auto: true }; }
   try {
     const model = await ensureModel(c.get("model"), c.get("contextWindow"));
     const a = await ollama("/api/chat", { model, stream: false, think: false, options: { temperature: 0, num_predict: 60 }, format: { type: "object", properties: { nivel: { type: "string", enum: ["facil", "dificil"] } }, required: ["nivel"] }, messages: [
@@ -162,23 +162,25 @@ class Agent {
     if (!cwd) throw new Error("Abra uma pasta de projeto primeiro (Arquivo > Abrir Pasta).");
     if (!vscode.workspace.isTrusted) throw new Error("Esta pasta não está marcada como confiável no editor.");
     const c = cfg(), ctxTokens = c.get("contextWindow"), think = c.get("thinking");
-    const model = await ensureModel(c.get("model"), ctxTokens);
-    this.ids = { fast: model }; this.names = { fast: c.get("model") }; this.tier = "fast";
-    if (c.get("strongModel")) {
+    // Sem o Ollama aberto, o agente segue só com a nuvem.
+    let model = null, down = null; try { model = await ensureModel(c.get("model"), ctxTokens); } catch (e) { if (!c.get("cloudModel")) throw e; down = e; }
+    this.ids = model ? { fast: model } : {}; this.names = { fast: c.get("model") }; this.tier = "fast";
+    if (model && c.get("strongModel")) {
       try { this.ids.strong = await ensureModel(c.get("strongModel"), ctxTokens); this.names.strong = c.get("strongModel"); }
       catch (e) { this.post({ t: "note", bad: true, v: `Modelo forte indisponível, usando só o rápido. ${e.message}` }); }
     }
     const dir = (this.dir ??= path.join(this.ctx.globalStorageUri.fsPath, "pi", `${process.pid}-${++piN}`));
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "models.json"), JSON.stringify({ providers: { ollama: {
+    const local = [...new Set(Object.values(this.ids))], far = await this.gemini(cwd); if (!model) { if (!this.ids.cloud) throw down; this.tier = "cloud"; } const main = model || this.ids.cloud, from = model ? "ollama" : "venom-gemini";
+    fs.writeFileSync(path.join(dir, "models.json"), JSON.stringify({ providers: { ...(local.length ? { ollama: {
       baseUrl: base() + "/v1", api: "openai-completions", apiKey: "ollama",
       compat: { supportsDeveloperRole: false, supportsReasoningEffort: false, maxTokensField: "max_tokens" },
-      models: [...new Set(Object.values(this.ids))].map((id) => ({ id, name: id, contextWindow: ctxTokens, maxTokens: Math.min(4096, Math.floor(ctxTokens / 3)), samplingParams: { reasoning_effort: think ? "medium" : "none" } })),
-    }, ...(await this.gemini(cwd)) } }, null, 2));
+      models: local.map((id) => ({ id, name: id, contextWindow: ctxTokens, maxTokens: Math.min(4096, Math.floor(ctxTokens / 3)), samplingParams: { reasoning_effort: think ? "medium" : "none" } })),
+    } } : {}), ...far } }, null, 2));
     fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ httpIdleTimeoutMs: 0, compaction: { reserveTokens: Math.min(4096, Math.floor(ctxTokens / 4)), keepRecentTokens: Math.floor(ctxTokens / 4) } }, null, 2));
     const { cli, node } = findPi(), out = mcp ? mcp.tools().slice(0, this.ids.cloud ? 40 : 10) : [], outFile = path.join(dir, "ferramentas.json"); this.mcpStamp = mcp?.stamp; fs.writeFileSync(outFile, JSON.stringify(out)); // o modelo local se perde com listas longas
     const args = [cli, "--mode", "rpc", "--offline", "--session-dir", path.join(this.ctx.globalStorageUri.fsPath, "sessoes"), "--no-approve", "-ne", "-e", path.join(this.ctx.extensionPath, "guard.ts"), "-ns", "-np",
-      "--tools", ["read,bash,edit,write,terminal,page,ask_user,explore,submit_plan,plan_step", ...out.map((t) => t.tag)].join(","), "--provider", "ollama", "--model", model,
+      "--tools", ["read,bash,edit,write,terminal,page,ask_user,explore,submit_plan,plan_step", ...out.map((t) => t.tag)].join(","), "--provider", from, "--model", main,
       "--append-system-prompt", (process.platform === "win32" ? "O computador é Windows, e a ferramenta bash usa o Git Bash: comandos Unix funcionam, comandos do cmd e do PowerShell não. " : "") + "Para ver um arquivo use a ferramenta read, não cat. Confira os nomes com ls antes de abrir; não invente nomes. Responda sempre em português do Brasil, de forma curta. Leia o arquivo antes de editar. Nunca diga que algo funciona sem ter testado. Se uma ação for recusada ou bloqueada, pare e avise."];
     args.push("-nc"); const rules = project.rules(cwd); if (rules) args.push("--append-system-prompt", `Regras deste projeto, definidas pelo usuário. Siga em todas as tarefas:\n${rules}`); // -nc: o Venom entrega as regras, sem repetir
     const env = { ...process.env, PI_CODING_AGENT_DIR: dir, PI_OFFLINE: "1", VENOM_MCP: outFile, VENOM_TS: path.join(vscode.env.appRoot || "", "extensions", "node_modules", "typescript", "lib", "typescript.js"), VENOM_MODE: c.get("approval"), VENOM_COPY: c.get("approval") === "agent" && !project.risky(folder()) ? "1" : "0" };
@@ -199,11 +201,11 @@ class Agent {
     });
     const st = await this.cmd({ type: "get_state" }, 60000);
     if (!st?.model) throw new Error("O Pi abriu, mas não reconheceu o modelo.");
-    this.post({ t: "model", name: c.get("model"), ctx: ctxTokens, mode: c.get("approval") });
+    this.post({ t: "model", name: model ? c.get("model") : this.names.cloud, ctx: model ? ctxTokens : 100000, mode: c.get("approval") });
     // Retoma a conversa salva. Se o arquivo sumiu, continua sem a memória antiga e avisa.
     if (this.session?.file) {
       const ok = fs.existsSync(this.session.file) && (await this.cmd({ type: "switch_session", sessionPath: this.session.file }, 30000).then((r) => !r?.cancelled, () => false));
-      if (ok) { this.sessionCloud = !!this.session.cloud; await this.cmd({ type: "set_model", provider: "ollama", modelId: model }, 30000); } else { this.session = null; this.post({ t: "note", bad: true, v: "Não consegui recuperar a memória desta conversa. O agente não lembra do que foi dito antes." }); }
+      if (ok) { this.sessionCloud = !!this.session.cloud; await this.cmd({ type: "set_model", provider: from, modelId: main }, 30000); } else { this.session = null; this.post({ t: "note", bad: true, v: "Não consegui recuperar a memória desta conversa. O agente não lembra do que foi dito antes." }); }
     }
   }
   send(o) { this.proc?.stdin.write(JSON.stringify(o) + "\n"); }
@@ -312,8 +314,10 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
   // Sobe para o modelo mais capaz que estiver disponível e permitido.
   async tierLabel(tier) { const e = tier === "cloud" ? await extras(this.ctx) : [], x = e.find((x) => x.first) || (e.length && !(await this.ctx.secrets.get("venom.gemini")) && e[0]); return x ? others.label(x.model) : this.names[tier]; }
   async best() { if (this.ids.cloud && (await this.consent())) return "cloud"; return !this.stopped && this.ids.strong ? "strong" : null; }
+  // O modelo do PC só é exigido quando a tarefa vai mesmo para ele. Se o Ollama abriu depois, reabre o agente com ele.
+  async near() { if (this.ids.fast) return; this.kill(); await this.start(); if (!this.ids.fast) throw new Error("Sem a nuvem, o Venom usa o modelo do seu PC, e o Ollama está fechado. Abra o Ollama e mande de novo."); }
   async use(tier) {
-    if (!this.ids[tier]) tier = "fast";
+    if (!this.ids[tier]) tier = "fast"; if (!this.ids[tier]) throw new Error("O Ollama está fechado. Abra o Ollama e mande de novo.");
     if (tier === this.tier) return;
     const old = this.ids[this.tier];
     await this.cmd({ type: "set_model", provider: tier === "cloud" ? "venom-gemini" : "ollama", modelId: this.ids[tier] }, 30000); const was = this.tier; this.tier = tier;
@@ -396,14 +400,14 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
   async task(text, extra = "", force, fresh, more) {
     await this.start(); this.stopped = false; this.added = [];
     if (!force) { const d = this.direct(text); if (d) return d; }
-    this.post({ t: "status", v: "Avaliando a dificuldade…" });
+    this.post({ t: "status", v: "Preparando…" });
     const r = force ? { tier: force } : cfg().get("routing") === "auto" && this.sessionCloud && this.ids.cloud ? { tier: "cloud", auto: true } : await route(text);
     if (this.stopped) return { aborted: true };
     let tier = r.tier; if (more && this.sessionCloud) tier = "cloud";
     if (tier === "cloud" && r.auto && !this.ids.cloud) tier = "fast";
     if (tier === "cloud") { if (!this.ids.cloud) throw new Error("Nenhuma nuvem conectada. Abra Conexões e modelos no ícone de chip."); tier = (await this.consent()) ? "cloud" : "fast"; }
     else if (tier === "strong") tier = force || cfg().get("routing") === "strong" ? (this.ids.strong ? "strong" : "fast") : (await this.best()) || "fast";
-    if (this.stopped) return { aborted: true };
+    if (this.stopped) return { aborted: true }; if (tier !== "cloud") await this.near();
     await this.use(tier); this.cloudOk = tier === "cloud";
     if (this.ids.strong || this.ids.cloud) this.post({ t: "note", v: `Usando ${await this.tierLabel(tier)}${r.why ? ": " + r.why : ""}.` });
     this.post({ t: "status", v: tier === "strong" ? "Lendo o pedido (pode levar alguns minutos)…" : "Lendo o pedido…" });
@@ -412,7 +416,7 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
     let out = await this.step(keep ? "Continue a tarefa de onde parou. Não refaça o que já está pronto." : text + extra + (tier === "cloud" ? AGENT(this.ctx.workspaceState.get("testCommand")) : ""), keep ? false : fresh);
     const up = (this.ids.strong || this.ids.cloud) && !force && cfg().get("routing") === "auto", broke = () => !out.aborted && !this.stopped && (out.error || out.edit === "fail" || (fresh && out.edit === undefined && !out.done));
     let miss = [];
-    if (out.done && !(await this.proven(text).catch(() => false))) {
+    if (out.done && this.ids.fast && !(await this.proven(text).catch(() => false))) {
       this.post({ t: "note", bad: true, v: "O modelo disse que já estava feito, mas não está. Pedindo de novo." });
       out = this.stopped ? { aborted: true } : await this.step(`Esta mudança NÃO está no arquivo. Leia o arquivo e faça agora com a ferramenta edit:\n${text}`);
       out.done = false;
@@ -778,7 +782,7 @@ async function cloudReady(chat) { if (await cloudOn(chat.ctx)) return true; awai
 // Empresas que podem receber o código, na ordem das telas de permissão.
 async function firms(ctx) { return [...((await ctx.secrets.get("venom.gemini")) ? ["Google"] : []), ...new Set((await extras(ctx)).map((x) => others.LIST[others.split(x.model).id].name))]; }
 async function pickModel(chat) {
-  const MODES = [["auto", "Automático", "escolhe pela dificuldade e sobe para o forte se falhar"], ["fast", "Sempre o rápido", ""], ["strong", "Sempre o forte", "local e lento"], ["cloud", "Sempre a nuvem", cfg().get("cloudModel") ? "rápido; envia código ao Google" : "ainda não configurado: clique para configurar"]];
+  const MODES = [["auto", "Automático", cfg().get("cloudModel") ? "nuvem primeiro; o PC é reserva" : "escolhe pela dificuldade e sobe para o forte se falhar"], ["fast", "Sempre o rápido", ""], ["strong", "Sempre o forte", "local e lento"], ["cloud", "Sempre a nuvem", cfg().get("cloudModel") ? "nunca usa o modelo do PC" : "ainda não configurado: clique para configurar"]];
   const APPROVE = [["agent", "Modo agente", "edita e testa sozinho em uma cópia; você mantém ou desfaz no final"], ["review", "Aprovar no final", "edita direto e você mantém ou desfaz; comandos ainda perguntam"], ["ask", "Aprovar cada alteração", ""], ["readOnly", "Só leitura", ""]];
   const what = await vscode.window.showQuickPick([
     ...(MODES.map(([v, label, description]) => ({ label: (cfg().get("routing") === v ? "$(check) " : "") + label, description, set: ["routing", v] }))),

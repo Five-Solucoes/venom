@@ -2,7 +2,7 @@
   "name": "venom",
   "displayName": "Venom",
   "description": "Agente de programação local na lateral do editor, com aprovação antes de alterar arquivos ou rodar comandos.",
-  "version": "0.22.0",
+  "version": "0.22.1",
   "publisher": "five",
   "private": true,
   "license": "UNLICENSED",
