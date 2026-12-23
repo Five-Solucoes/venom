@@ -1,0 +1,67 @@
+name: Bug
+description: Algo não funcionou como deveria
+labels: ["bug", "triagem"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por avisar. **Não cole chaves de API, senhas nem código privado**: tudo aqui é público.
+  - type: textarea
+    id: aconteceu
+    attributes:
+      label: O que aconteceu?
+      placeholder: Cliquei em Fazer commit e a tela ficou parada.
+    validations: { required: true }
+  - type: textarea
+    id: esperado
+    attributes:
+      label: O que você esperava?
+    validations: { required: true }
+  - type: textarea
+    id: passos
+    attributes:
+      label: Como repetir
+      value: |
+        1. 
+        2. 
+        3. 
+    validations: { required: true }
+  - type: dropdown
+    id: area
+    attributes:
+      label: Onde aconteceu?
+      options: [Agentes e chat, Commit e Git, Conexões e modelos, Autocompletar e Ctrl+K, Atalhos e navegação, Linguagens, Instalação e atualização, Outro]
+    validations: { required: true }
+  - type: dropdown
+    id: frequencia
+    attributes:
+      label: Com que frequência?
+      options: [Sempre, Às vezes, Só uma vez]
+    validations: { required: true }
+  - type: input
+    id: versao
+    attributes:
+      label: Versão do Venom
+      description: Aperte Ctrl+Shift+A e escolha "Venom - Procurar atualização".
+      placeholder: 0.21.0
+    validations: { required: true }
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows
+      options: ["11", "10"]
+    validations: { required: true }
+  - type: textarea
+    id: extra
+    attributes:
+      label: Prints e mensagens de erro
+      description: Arraste a imagem para cá. Confira se não aparece nada privado.
+  - type: checkboxes
+    id: conferi
+    attributes:
+      label: Antes de enviar
+      options:
+        - label: Procurei e não achei um bug igual já aberto.
+          required: true
+        - label: Não há chaves, senhas nem código privado neste texto ou nas imagens.
+          required: true

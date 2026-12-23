@@ -1,0 +1,11 @@
+import * as g from './.tmp/guard.ts';import P from 'node:path';import {syncBuiltinESMExports as S} from 'node:module';Object.defineProperty(process,'platform',{value:'win32'});for(const k of ['resolve','relative','isAbsolute','dirname','basename','join','normalize','sep'])(P as any)[k]=(P.win32 as any)[k];S();const R='C:\\Users\\ana\\dev\\Nova pasta';let bad=0;const eq=(n:string,a:any,b:any)=>{if(a!==b){bad++;console.log('ERRO',n,a)}};
+const dentro=(p:string)=>g._inside(R,g._resolve(R,p));
+for(const p of ['server.js','src/a.php','src\\a.php','c:/users/ANA/dev/nova pasta/x.js','/c/Users/ana/dev/Nova pasta/x.js','C:\\Users\\ana\\dev\\Nova pasta\\x'])eq(p,dentro(p),true);
+for(const p of ['..\\x','../x','D:\\x','/c/Windows/x','C:\\Users\\ana\\dev\\Nova pasta2\\x','\\\\srv\\share\\x','c:/Users/ana/.ssh/id_rsa'])eq(p,dentro(p),false);
+for(const p of ['.env','.ENV','.env.local','.env ','.env.','.env::$DATA','sub\\.env','chave.PEM','.ssh\\config'])eq('segredo '+p,g._secret(g._resolve(R,p)),true);
+for(const p of ['.env.example','env.js','server.js'])eq('comum '+p,g._secret(g._resolve(R,p)),false);
+for(const c of ['cat "c:/Users/ana/dev/Nova pasta/server.js"','cd "c:/Users/ana/dev/Nova pasta" && ls -la',"cd '/c/Users/ana/dev/Nova pasta' && cat server.js",'git status'])eq(c,!!g.readOnly(c,R),true);
+for(const c of ['cat c:/Windows/win.ini','cat "/c/Users/ana/dev/Nova pasta/.env"','cat .ENV','type server.js','cat ..\\x','del /s x','cat D:/x'])eq(c,!!g.readOnly(c,R),false);
+for(const c of ['del /f /s /q *','rmdir /s /q src','rd /s x','powershell Remove-Item src -Recurse -Force','php artisan migrate:fresh','rm -rf /c/Users'])eq(c,g._banned.some(([r]:any)=>r.test(c)),true);
+for(const c of ['npm run dev','php artisan serve','node server.js','git status -s'])eq(c,g._banned.some(([r]:any)=>r.test(c)),false);
+console.log('regras do Windows, erros:',bad);

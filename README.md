@@ -1,0 +1,31 @@
+<p align="center"><img src="instalador/marca/icone.svg" width="96" alt=""></p>
+<h1 align="center">Venom</h1>
+<p align="center">Editor de código com agentes de IA, no seu computador e na nuvem.</p>
+
+## Instalar
+
+Baixe o `Venom-Setup.exe` da [versão mais nova](https://github.com/Five-Solucoes/venom/releases/latest) e siga o instalador. Funciona no Windows 10 e 11, de 64 bits, e não precisa de administrador.
+
+O instalador ainda não tem assinatura digital, então o Windows mostra um aviso: clique em **Mais informações** e **Executar assim mesmo**. Na primeira vez, um guia prepara a IA, as linguagens e os atalhos.
+
+## O que ele faz
+
+- **Agentes** que leem, editam e testam o projeto. Vários ao mesmo tempo, cada um na sua cópia. Você mantém ou desfaz.
+- **IA no PC e na nuvem:** Ollama, OpenCode Go, Gemini, Z.ai, OpenRouter, Anthropic, OpenAI, xAI, DeepSeek, Mistral ou qualquer API compatível.
+- **Linguagens:** React, Node, TypeScript, PHP e Laravel prontos. Vue, Python, Go, Java, C#, Rust e outras completas com um clique.
+- **Atalhos do PhpStorm ou do VS Code.** Ctrl+B vai para a função; Shift duas vezes busca em tudo.
+
+## Seus dados
+
+- Antes de enviar código de um projeto para a nuvem, o Venom pergunta.
+- As chaves ficam no cofre do Windows e nunca chegam ao agente, ao terminal ou aos arquivos.
+- Arquivos `.env`, chaves e certificados ficam de fora do que o agente lê e do que vai para o Git.
+- Isso evita acidentes, mas não é um isolamento completo: um comando que você aprova roda com as suas permissões.
+
+## Ajudar
+
+Achou um problema? [Abra um bug](https://github.com/Five-Solucoes/venom/issues/new/choose). Quer mudar o código? Leia o [guia para contribuir](CONTRIBUTING.md). Falha de segurança: [conte em particular](SECURITY.md).
+
+## Licença
+
+O código do Venom pertence à Five Soluções, com todos os direitos reservados. Você pode ler e propor mudanças; para usar em outro produto, peça antes. O programa é montado sobre o [VSCodium](https://github.com/VSCodium/vscodium) (MIT) e o agente Pi (MIT), que mantêm as próprias licenças.

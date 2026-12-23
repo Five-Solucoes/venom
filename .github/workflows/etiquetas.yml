@@ -1,0 +1,35 @@
+name: Etiquetas
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/etiquetas.yml"]
+permissions:
+  contents: read
+jobs:
+  criar:
+    runs-on: ubuntu-latest
+    permissions: { issues: write }
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while IFS='|' read -r nome cor texto; do
+            [ -n "$nome" ] && gh label create "$nome" --color "$cor" --description "$texto" --force --repo "$GITHUB_REPOSITORY"
+          done <<'LISTA'
+          triagem|fbca04|Chegou agora, ainda não foi vista
+          confirmado|d93f0b|Consegui repetir o problema
+          falta informação|d4c5f9|Esperando resposta de quem abriu
+          parada|cccccc|Sem resposta há 14 dias
+          prioridade: alta|b60205|Perde trabalho, vaza dado ou impede o uso
+          prioridade: média|e99695|Atrapalha, mas dá para contornar
+          prioridade: baixa|f9d0c4|Detalhe
+          boa para começar|7057ff|Tarefa pequena para quem quer ajudar
+          área: agentes|1d76db|Agentes e chat
+          área: git|1d76db|Commit, cópias e envio
+          área: conexões|1d76db|Provedores, chaves e modelos
+          área: autocompletar|1d76db|Autocompletar e Ctrl+K
+          área: navegação|1d76db|Atalhos, usos e definições
+          área: linguagens|1d76db|Suporte a linguagens
+          área: instalação|1d76db|Instalador e atualização
+          LISTA

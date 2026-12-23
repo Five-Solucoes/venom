@@ -1,0 +1,3 @@
+const M=require("module"),o=M._load;M._load=(n,...a)=>n==="vscode"?{}:o(n,...a);const {Terminals}=require("../extensao/terminal.js"),a=require("assert"),h=require("http");
+const s=h.createServer((q,r)=>{let b="";q.on("data",d=>b+=d).on("end",()=>{r.setHeader("set-cookie",["a=1"]);r.end(JSON.stringify([q.headers.authorization,q.headers.host,q.headers["content-type"],b]))})}).listen(4711,async()=>{const t=new Terminals(()=>{});t.all.set("1",{on:true,ports:new Set(["4711"])});
+const x=await t.http("POST","http://localhost:4711/","{}",{Authorization:"Bearer x",Host:"mau","X-Y":"a\r\nB: c"});console.log(x);a.ok(x.includes('"Bearer x","localhost:4711","application/json","{}"')&&x.includes("set-cookie: a=1"));console.log("PASSOU");process.exit()});

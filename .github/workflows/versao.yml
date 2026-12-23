@@ -1,0 +1,47 @@
+# Uma etiqueta vX.Y.Z monta o instalador e publica a versão. Só administradores criam essas etiquetas.
+# Rodando à mão, é só um ensaio: monta o instalador e guarda por 3 dias, sem publicar.
+name: Publicar versão
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: versao
+jobs:
+  publicar:
+    name: Montar e publicar
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      ETIQUETA: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Conferir a etiqueta
+        if: github.ref_type == 'tag'
+        run: |
+          V=$(node -p "require('./extensao/package.json').version")
+          [ "$ETIQUETA" = "v$V" ] || { echo "::error::A etiqueta $ETIQUETA não bate com a versão $V do package.json"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::Esta versão não está na main"; exit 1; }
+      - name: Testes
+        working-directory: testes
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm test
+      - name: Gerar o instalador
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq nsis
+          bash instalador/gerar.sh
+      - name: Guardar o ensaio
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v5
+        with: { name: Venom-Setup, path: instalador/Venom-Setup.exe, retention-days: 3 }
+      - name: Publicar
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$ETIQUETA" instalador/Venom-Setup.exe --repo "$GITHUB_REPOSITORY" --title "Venom ${ETIQUETA#v}" --generate-notes --verify-tag

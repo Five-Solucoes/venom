@@ -1,0 +1,465 @@
+// Extensão do Pi: decide o que o agente pode fazer. Qualquer erro aqui bloqueia a ação.
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { createRequire } from "node:module";
+import { execFile } from "node:child_process";
+import { createEditToolDefinition } from "@earendil-works/pi-coding-agent";
+
+const START_MODE = process.env.VENOM_MODE || "ask";
+let MODE = START_MODE; // no modo plano vira somente leitura até o plano ser aprovado
+let PLANNING = false;
+const fold = (s: string) => (process.platform === "win32" ? s.toLowerCase() : s);
+
+// Caminho real, mesmo que o arquivo ainda não exista (resolve links nas pastas acima).
+function real(p: string): string {
+	let cur = p;
+	const rest: string[] = [];
+	for (;;) {
+		try {
+			return path.join(fs.realpathSync.native(cur), ...rest); // .native também expande nomes curtos do Windows (ENV~1)
+		} catch {
+			const up = path.dirname(cur);
+			if (up === cur) return p;
+			rest.unshift(path.basename(cur));
+			cur = up;
+		}
+	}
+}
+function resolve(cwd: string, p: string): string {
+	let s = String(p ?? "").replace(/^@/, "");
+	if (s === "~" || /^~[\\/]/.test(s)) s = path.join(os.homedir(), s.slice(1));
+	// Git Bash: /c/pasta -> c:/pasta
+	if (process.platform === "win32") s = s.replace(/^\/([a-zA-Z])(?=\/|$)/, "$1:");
+	return real(path.resolve(cwd, s));
+}
+function inside(root: string, p: string): boolean {
+	const r = path.relative(fold(real(root)), fold(p));
+	return r === "" || (r !== ".." && !r.startsWith(".." + path.sep) && !path.isAbsolute(r));
+}
+function secret(p: string): boolean {
+	// No Windows ".env ", ".env." e ".env::$DATA" abrem o mesmo .env
+	const b = path.basename(p).toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "");
+	if (/^\.env(\.|$)/.test(b) && !/\.(example|sample|dist)$/.test(b)) return true;
+	return /\.(pem|key|pfx|p12)$/.test(b) || /^id_(rsa|ed25519|ecdsa)/.test(b) || /[\\/]\.(ssh|aws)[\\/]/.test(p);
+}
+// Gravar código pelo terminal pularia a verificação de sintaxe e o Desfazer.
+const CODE = "(js|mjs|cjs|ts|tsx|jsx|vue|php|py|css|scss|html?|json|sql|go|java|rb|sh|ya?ml|md|blade\\.php)";
+export function writesCode(cmd: string): boolean {
+	return new RegExp(`>{1,2}\\s*(["'])[^"'\\n]*\\.${CODE}\\1`, "i").test(cmd) || new RegExp(`(^|[^=>-])>{1,2}\\s*[^\\s"'&|;<>()]+\\.${CODE}(?=$|[\\s;&|<)])`, "i").test(cmd) || /\bsed\s+(-\S+\s+)*(-\w*i|--in-place)/.test(cmd) || new RegExp(`\\btee\\s+(-a\\s+)?["']?[^\\s"']+\\.${CODE}`, "i").test(cmd);
+}
+const BANNED: [RegExp, string][] = [
+	[/\.env(?!\.(example|sample|dist))(\b|$)/i, "o comando toca no arquivo .env"],
+	[/\b(migrate:(fresh|reset|refresh|rollback)|db:wipe)\b/i, "o comando apaga dados do banco"],
+	[/\b(drop\s+(table|database|schema)|truncate\s+table)\b/i, "o comando apaga dados do banco"],
+	[/\brm\s+(-\w+\s+)*-\w*[rf]\w*\s+(-\w+\s+)*["']?(\/|~|\.\.|\*|[a-z]:)/i, "o comando apaga arquivos em massa"],
+	[/\bgit\s+push\b.*(--force|-f\b)/i, "push forçado"],
+	[/\bgit\s+(reset\s+--hard|clean\s+-\w*f)/i, "o comando descarta alterações do git"],
+	[/\b(mkfs|format\s+[a-z]:|shutdown|diskpart|reg\s+delete|bcdedit)\b/i, "comando perigoso para o sistema"],
+	[/\b(rd|rmdir|del|erase)\s+(\/\w\s+)*\/s\b|\bremove-item\b.*-r(ecurse)?\b/i, "o comando apaga arquivos em massa"],
+];
+
+// Comandos que só leem, dentro do projeto, rodam sem perguntar. Na dúvida, devolve undefined e o Venom pergunta.
+type Tok = { t: string; glob: boolean };
+function tokens(s: string): Tok[] | undefined {
+	const out: Tok[] = [];
+	let cur = "", glob = false, open = false, q = "";
+	for (const ch of s) {
+		if (q) { if (ch === q) q = ""; else if (q === '"' && /[$`\\]/.test(ch)) return; else cur += ch; continue; }
+		if (ch === '"' || ch === "'") { q = ch; open = true; continue; }
+		if (/\s/.test(ch)) { if (cur || open) out.push({ t: cur, glob }); cur = ""; glob = false; open = false; continue; }
+		if (/[$`\\;&|<>(){}~!#\n\r]/.test(ch)) return;
+		if (/[*?[\]]/.test(ch)) glob = true;
+		cur += ch;
+	}
+	if (q) return;
+	if (cur || open) out.push({ t: cur, glob });
+	return out;
+}
+// Separa em && e | que estejam fora de aspas.
+function split(s: string): { cmd: string; piped: boolean }[] | undefined {
+	const out: { cmd: string; piped: boolean }[] = [];
+	let cur = "", q = "", piped = false;
+	for (let i = 0; i < s.length; i++) {
+		const ch = s[i];
+		if (q) { if (ch === q) q = ""; cur += ch; continue; }
+		if (ch === '"' || ch === "'") { q = ch; cur += ch; continue; }
+		if (ch === "&" && s[i + 1] === "&") { out.push({ cmd: cur, piped }); cur = ""; piped = false; i++; continue; }
+		if (ch === "|" && s[i + 1] !== "|" && s[i + 1] !== "&") { out.push({ cmd: cur, piped }); cur = ""; piped = true; continue; }
+		cur += ch;
+	}
+	if (q) return;
+	out.push({ cmd: cur, piped });
+	return out;
+}
+const HIDE = ["'.env*'", "'*.pem'", "'*.key'", "'*.pfx'", "'*.p12'", "'id_rsa*'", "'id_ed25519*'"].map((x) => `--exclude=${x}`).join(" ");
+export const ownCopy = (cmd: string) => cmd.replace(/^\s*cd "?\$\(mktemp -d\)"? && cp -(?:r|a|R|rp) "?\$\{?OLDPWD\}?"?\/\. \.\/? && (?=\S)/, "").replace(/^\s*(\w+)="?\$\(mktemp -d\)"? (?:&&|;) cp -(?:r|a|R|rp) (?:\.|\.\/\.) "?\$\{?\1\}?"?\/? && cd "?\$\{?\1\}?"? && (?=\S)/, "");
+// Modo agente: comandos de teste rodam sozinhos em uma cópia descartável do projeto, sem .env e sem .git.
+// Isto evita acidentes, não é um isolamento completo. Por isso o que parece sair da cópia ainda pergunta.
+const RUN = /^(?:node(?:\.exe)?|(?:npm|pnpm|yarn|bun) (?:test|t|(?:run )?(?:test|lint|build|typecheck|type-check|types|check)(?::[\w-]+)?)|(?:npx (?:--no-install )?|pnpm exec )(?:tsc|vue-tsc|svelte-check|vitest|jest|eslint|biome (?:check|lint)|prettier --check|next (?:lint|build)|vite build)|go (?:test|vet|build)|cargo (?:test|check|clippy|build)|dotnet (?:test|build)|ruby|rspec|bundle exec (?:rspec|rake test)|python3?|pytest|echo|sleep|true|cat|ls|head|tail|grep|wc)(?=\s|$)/;
+const LEAVES = [
+	/child_process|\bspawn|\bexec(?:File|Sync)?\b|worker_threads|subprocess|os\.system|\bpopen\b|\bctypes\b|\bsocket\b/i,
+	/https?:\/\/(?!localhost\b|127\.0\.0\.1\b|\[::1\])/i, /\b(?:dns|dgram|tls|http2|ftplib|smtplib|urllib|requests|nodemailer|mysql2?|pg|mongodb|redis)\b/i,
+	/\b[A-Za-z]:[\\/]/, /\\\\\w/, /~[\\/]|\.\.(?:[\\/]|["'`\s,)]|$)/, /(?:^|[\s"'`=(,])\/(?:c|d|e|f|etc|home|root|users|usr|var|mnt|tmp|proc|dev(?!\/null))(?:\/|["'`\s]|$)/i,
+	/homedir|userprofile|appdata|\bHOME\b|process\.(?:env|kill|binding|chdir)|os\.environ|os\.kill/i, /\.(?:env|ssh|git|aws|npmrc|ollama)\b/i,
+	/\beval\b|\bFunction\s*\(|fromCharCode|\batob\b|base64|\\x[0-9a-f]{2}|\\u[0-9a-f{]/i, /\bimport\s*\(\s*[^"'\s]|\brequire\s*\(\s*[^"'\s]/,
+];
+export function canCopyRun(command: string): boolean {
+	const cmd = command.trim().replace(/(^|&& )(go (?:test|vet|build)) \.\/\.\.\.(?=\s|$)/g, "$1$2 .");
+	if (cmd.length > 20000 || LEAVES.some((re) => re.test(cmd))) return false;
+	// Tira o que está entre aspas para olhar só a estrutura do comando. Dentro de aspas duas o terminal ainda expande $( e crase.
+	let bad = false;
+	const bare = cmd.replace(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"/g, (q) => { if (q[0] === '"' && /(?<!\\)(?:`|\$[({A-Za-z_])/.test(q)) bad = true; return "Q"; });
+	if (bad || /['"`$<(){}\\]/.test(bare) || /(^|[^&])&(?![&\d])/.test(bare.replace(/\d?>&\d/g, ""))) return false;
+	const noOut = bare.replace(/\d?>&\d/g, "").replace(/\d?>\s*\/dev\/null/g, ""); if (/>/.test(noOut)) return false;
+	return noOut.split(/&&|\|\||[;|\n]/).map((x) => x.trim()).filter(Boolean).every((x) => RUN.test(x));
+}
+const copies: string[] = [];
+function dropCopies(): void {
+	for (const d of copies.splice(0)) {
+		try { fs.unlinkSync(path.join(d, "node_modules")); } catch {} // é só um atalho; nunca apagar por dentro dele
+		try { if (!fs.existsSync(path.join(d, "node_modules"))) fs.rmSync(d, { recursive: true, force: true, maxRetries: 2 }); } catch {}
+	}
+}
+process.on("exit", dropCopies);
+export function copyProject(root: string): string | undefined {
+	dropCopies();
+	const to = fs.mkdtempSync(path.join(os.tmpdir(), "venom-teste-")); copies.push(to);
+	let files = 0, bytes = 0;
+	const walk = (a: string, b: string): boolean => {
+		for (const e of fs.readdirSync(a, { withFileTypes: true })) {
+			const from = path.join(a, e.name), dest = path.join(b, e.name);
+			if (e.name === ".git" || e.isSymbolicLink() || secret(from)) continue;
+			if (e.isDirectory()) { if (/^(?:node_modules|vendor|\.venv|venv)$/.test(e.name)) { try { fs.symlinkSync(from, dest, "junction"); } catch {} continue; } if (/^(?:\.next|\.nuxt|\.svelte-kit|\.turbo|\.cache|\.output|target|coverage|__pycache__|\.pytest_cache|\.gradle)$/.test(e.name)) continue; fs.mkdirSync(dest); if (!walk(from, dest)) return false; continue; }
+			if (!e.isFile()) continue;
+			bytes += fs.statSync(from).size;
+			if (++files > 5000 || bytes > 100e6) return false;
+			fs.copyFileSync(from, dest);
+		}
+		return true;
+	};
+	if (!walk(root, to)) { dropCopies(); return undefined; }
+	return to;
+}
+export { resolve as _resolve, inside as _inside, secret as _secret, BANNED as _banned };
+export function readOnly(command: string, root: string): string | undefined {
+	if (/[\n\r\0]/.test(command.trim())) return; // outra linha é outro comando
+	const parts = split(command.trim());
+	if (!parts) return;
+	let cwd = root;
+	const done: string[] = [];
+	for (const p of parts) {
+		const text = p.cmd.replace(/\s+2>\s*(\/dev\/null|&1)(?=\s|$)/g, " ").trim();
+		const tk = tokens(text);
+		if (!tk?.length) return;
+		const [name, ...a] = tk;
+		if (name.glob) return;
+		const flags = a.filter((x) => x.t.startsWith("-")).map((x) => x.t), rest = a.filter((x) => !x.t.startsWith("-"));
+		const bad = (re: RegExp) => flags.some((f) => re.test(f));
+		const ok = (x: Tok) => !x.glob && x.t !== "" && inside(root, resolve(cwd, x.t)) && !secret(resolve(cwd, x.t));
+		let extra = "";
+		switch (name.t) {
+			case "cd": if (p.piped || flags.length || rest.length !== 1 || !ok(rest[0])) return; cwd = resolve(cwd, rest[0].t); break;
+			case "pwd": case "echo": if (a.some((x) => x.glob)) return; break;
+			case "ls": if (!rest.every(ok)) return; break;
+			case "cat": case "head": case "tail": case "wc": {
+				if (bad(/^-[a-zA-Z]*[fF]|^--(follow|files0-from|retry|pid)/) || !rest.every(ok)) return;
+				if (!p.piped && !rest.some((x) => !/^\d+$/.test(x.t))) return; // sem arquivo ficaria esperando o teclado
+				break;
+			}
+			case "grep": {
+				if (bad(/^--(file|devices|directories|dereference|exclude|include-dir)|^-[a-zA-Z]*[fRdD]/)) return;
+				if (bad(/^-[a-zA-Z]*[eABCm]$|^--regexp$/)) return; // opções que consomem o próximo argumento
+				const files = rest.slice(1), rec = bad(/^-[a-zA-Z]*r|^--recursive$/);
+				if (!rest.length || !files.every(ok) || (!files.length && !p.piped && !rec)) return;
+				if (rec) extra = ` ${HIDE}`;
+				break;
+			}
+			case "find": if (a.some((x) => x.glob || /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls|L|follow|files0-from)$/.test(x.t))) return; { const i = a.findIndex((x) => x.t.startsWith("-")); if (!a.slice(0, i < 0 ? a.length : i).every(ok)) return; } break;
+			case "git": {
+				const sub = a[0]?.t, fl = a.slice(1);
+				if (!sub || fl.some((x) => !x.t.startsWith("-") || x.glob || /^--(output|ext-diff|textconv|no-index|patch)|^-(o|p|u|c|C|S|G|O)/.test(x.t))) return;
+				if (sub === "diff") extra = " -- . ':(exclude)*.env*' ':(exclude)*.pem' ':(exclude)*.key'";
+				else if (sub !== "status" && sub !== "log" && !(sub === "branch" && fl.every((x) => /^(-a|-v|-vv|-r|--list|--show-current)$/.test(x.t)))) return;
+				if (sub === "log" && !fl.some((x) => /^-(n?\d+|-max-count=\d+)$/.test(x.t))) extra = " -30";
+				break;
+			}
+			case "node": case "php": case "npm": case "composer": if (a.length !== 1 || !/^(-v|--version)$/.test(a[0].t) || p.piped) return; break;
+			default: return;
+		}
+		done.push((p.piped ? " | " : done.length ? " && " : "") + p.cmd.trim() + extra);
+	}
+	return done.join("");
+}
+
+// Confere a sintaxe sem executar o arquivo. Sem o programa instalado, não confere e diz isso.
+function onPath(exe: string): string | undefined {
+	for (const d of (process.env.PATH || "").split(path.delimiter)) if (d && fs.existsSync(path.join(d, exe))) return path.join(d, exe);
+}
+function findPhp(): string | undefined {
+	const win = process.platform === "win32", exe = win ? "php.exe" : "php", hit = onPath(exe);
+	if (hit || !win) return hit;
+	const herd = path.join(os.homedir(), ".config", "herd", "bin");
+	try {
+		return fs.readdirSync(herd).filter((d) => /^php\d+$/.test(d)).sort().reverse().map((d) => path.join(herd, d, exe)).find((f) => fs.existsSync(f));
+	} catch {}
+}
+// O TypeScript que vem no editor entende JSX, TSX e TS. Só olha a sintaxe: tipo errado não impede de gravar.
+let tsMod: any;
+function ts(): any { if (tsMod === undefined) { tsMod = null; try { const f = process.env.VENOM_TS; if (f && fs.existsSync(f)) tsMod = createRequire(f)(f); } catch {} } return tsMod; }
+export function script(text: string, ext: string): { by: string; error: string } | undefined {
+	const t = ts(); if (!t) return;
+	const r = t.transpileModule(text, { reportDiagnostics: true, fileName: "arquivo" + (ext === ".js" ? ".jsx" : ext), compilerOptions: { jsx: t.JsxEmit.Preserve, allowJs: true, target: t.ScriptTarget.ESNext, module: t.ModuleKind.ESNext, experimentalDecorators: true } });
+	const bad = (r.diagnostics || []).filter((d: any) => d.category === t.DiagnosticCategory.Error && d.start !== undefined).slice(0, 5);
+	return { by: "TypeScript", error: bad.map((d: any) => { const p = d.file.getLineAndCharacterOfPosition(d.start); return `linha ${p.line + 1}, coluna ${p.character + 1}: ${t.flattenDiagnosticMessageText(d.messageText, "\n")}\n    ${text.split("\n")[p.line]?.trim().slice(0, 160)}`; }).join("\n") };
+}
+// Programa instalado no PC. No Windows, ignora o atalho da loja, que só abre a Microsoft Store.
+function program(name: string): string | undefined { const f = onPath(process.platform === "win32" ? name + ".exe" : name); return f && !/WindowsApps/i.test(f) ? f : undefined; }
+function run(cmd: string, args: string[]): Promise<string> {
+	return new Promise((ok) => execFile(cmd, args, { timeout: 15000, windowsHide: true }, (e, out, err) => ok(e ? (String(err) + String(out)).trim().slice(0, 1200) || String(e.message) : "")));
+}
+async function check(file: string): Promise<{ by: string; error: string } | undefined> {
+	const ext = path.extname(file).toLowerCase();
+	if (ext === ".json") { try { JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")); return { by: "json", error: "" }; } catch (e: any) { return { by: "json", error: e.message }; } }
+	if (/^\.(?:jsx|[cm]?tsx?)$/.test(ext)) return script(fs.readFileSync(file, "utf8"), ext);
+	if (/^\.(?:vue|svelte)$/.test(ext)) { const t = fs.readFileSync(file, "utf8"); for (const m of t.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) { const r = script("\n".repeat(t.slice(0, m.index! + m[0].indexOf(">")).split("\n").length - 1) + m[2], /lang=["']tsx?["']/.test(m[1]) ? ".ts" : ".js"); if (r?.error) return r; } return ts() ? { by: "TypeScript", error: "" } : undefined; }
+	const tool = ({ ".py": ["python3", "python"], ".rb": ["ruby"], ".go": ["gofmt"] } as any)[ext]?.map(program).find(Boolean);
+	if (tool) { const e = await run(tool, ext === ".py" ? ["-c", "import ast,sys;ast.parse(open(sys.argv[1],encoding='utf8').read(),sys.argv[1])", file] : ext === ".rb" ? ["-c", file] : ["-e", "-l", file]), real = { ".py": /(?:Syntax|Indentation|Tab)Error[^\n]*$/, ".rb": /syntax error|SyntaxError/, ".go": /\.go:\d+/ }[ext as ".py"]!; return { by: path.basename(tool).replace(/\.exe$/, ""), error: real.test(e) ? (ext === ".py" ? e.slice(Math.max(0, e.lastIndexOf("  File \""))) : e) : "" }; }
+	if ([".js", ".mjs", ".cjs"].includes(ext)) return { by: "node --check", error: await run(process.execPath, ["--check", file]) };
+	if (ext === ".php" && !/\.blade\.php$/i.test(file)) { const php = findPhp(); return php ? { by: "php -l", error: await run(php, ["-n", "-l", file]) } : undefined; }
+}
+
+// Confere o texto antes de gravar, num arquivo temporário. .js pode ser CommonJS ou módulo: vale se passar em um dos dois.
+async function checkText(file: string, text: string): Promise<{ by: string; error: string } | undefined> {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "venom-")), ext = path.extname(file).toLowerCase();
+	if (/\.blade\.php$/i.test(file)) return;
+	try {
+		let first: { by: string; error: string } | undefined;
+		for (const e of ext === ".js" ? [".cjs", ".mjs"] : [ext]) {
+			const tmp = path.join(dir, "arquivo" + e);
+			fs.writeFileSync(tmp, text);
+			const r = await check(tmp);
+			if (!r || !r.error) return r;
+			// React em arquivo .js: o Node não lê JSX, mas o projeto compila.
+			if (e === ".cjs" && script(text, ".js")?.error === "") return { by: "TypeScript", error: "" };
+			first ??= { by: r.by, error: r.error.replaceAll(tmp, path.basename(file)).split("\n").filter((l) => !/^\s+at |^Node\.js v/.test(l)).join("\n").trim() };
+		}
+		return first;
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+}
+const lines = (s: string) => String(s ?? "").replace(/\r\n/g, "\n");
+const pad = (l: string) => /^[ \t]*/.exec(l)![0];
+// Procura o trecho exato. Se só a indentação estiver diferente e houver um único lugar possível, usa o texto real do arquivo.
+export function locate(src: string, oldText: string, newText: string): { old: string; next: string } | undefined {
+	if (oldText && src.includes(oldText)) return { old: oldText, next: newText };
+	const a = src.split("\n"), o = oldText.replace(/^\n+|\s+$/g, "").split("\n");
+	if (!o.some((l) => l.trim())) return;
+	const hits: number[] = [];
+	for (let i = 0; i + o.length <= a.length; i++) if (o.every((l, k) => l.trim() === a[i + k].trim())) hits.push(i);
+	if (hits.length !== 1) return;
+	const real = a.slice(hits[0], hits[0] + o.length), k = o.findIndex((l) => l.trim()), from = pad(o[k]), to = pad(real[k]);
+	const next = newText.replace(/^\n+|\s+$/g, "").split("\n").map((l) => (!l.trim() ? "" : l.startsWith(from) ? to + l.slice(from.length) : l)).join("\n");
+	return { old: real.join("\n"), next };
+}
+// Aceita o formato simples (oldText/newText) e o antigo (lista de edits, às vezes como texto).
+function normalize(a: any): any {
+	if (!a || typeof a !== "object") return a;
+	let list = a.edits;
+	if (typeof list === "string") try { list = JSON.parse(list); } catch { list = undefined; }
+	if (list && !Array.isArray(list)) list = [list];
+	if (Array.isArray(list) && list.length) {
+		if (typeof list[0] === "string") try { list = list.map((x: string) => JSON.parse(x)); } catch { return a; }
+		if (list.length === 1) return { path: a.path, oldText: list[0].oldText, newText: list[0].newText };
+		return { path: a.path, oldText: list[0]?.oldText, newText: list[0]?.newText, more: list.slice(1) };
+	}
+	return a;
+}
+const asEdits = (i: any) => [{ oldText: i.oldText, newText: i.newText }, ...(Array.isArray(i.more) ? i.more : [])];
+
+// Como o arquivo vai ficar. Devolve erro se o trecho antigo não for encontrado exatamente uma vez.
+function preview(tool: string, input: any, old: string): { text?: string; error?: string } {
+	if (tool === "write") return { text: String(input.content ?? "") };
+	const crlf = old.includes("\r\n"), src = old.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n"), hits: [number, number, string][] = [];
+	const edits = asEdits(input);
+	for (const e of edits) {
+		const f = locate(src, lines(e.oldText), lines(e.newText));
+		if (f) { e.oldText = f.old; e.newText = f.next; }
+	}
+	input.oldText = edits[0].oldText; input.newText = edits[0].newText; if (edits.length > 1) input.more = edits.slice(1);
+	for (const e of edits) {
+		const o = String(e?.oldText ?? "").replace(/\r\n/g, "\n"), i = o ? src.indexOf(o) : -1;
+		if (i < 0) return { error: `este trecho não existe no arquivo:\n${o.slice(0, 400)}` };
+		if (src.indexOf(o, i + 1) >= 0) return { error: `este trecho aparece mais de uma vez; inclua mais linhas em volta:\n${o.slice(0, 400)}` };
+		hits.push([i, o.length, String(e?.newText ?? "").replace(/\r\n/g, "\n")]);
+	}
+	hits.sort((a, b) => a[0] - b[0]);
+	let out = "", at = 0;
+	for (const [i, n, t] of hits) { if (i < at) return { error: "dois trechos da edição se sobrepõem" }; out += src.slice(at, i) + t; at = i + n; }
+	out += src.slice(at);
+	return { text: crlf ? out.replace(/\n/g, "\r\n") : out };
+}
+
+export default function (pi: any) {
+	const fails = new Map<string, number>();
+	// Edição com campos simples: modelos pequenos erram muito a lista aninhada do formato original.
+	const str = (description: string) => ({ type: "string", description });
+	pi.registerTool({
+		name: "edit", label: "edit",
+		description: "Replace one exact piece of text in a file. oldText must be copied from the file and appear only once.",
+		promptSnippet: "Replace one exact piece of text in a file",
+		promptGuidelines: ["Use edit for small changes: copy oldText exactly from the file and keep it short. For another change, call edit again."],
+		parameters: { type: "object", properties: { path: str("File path"), oldText: str("Exact text to replace, copied from the file"), newText: str("Replacement text"), more: { type: "array", description: "Leave out", items: { type: "object", properties: { oldText: { type: "string" }, newText: { type: "string" } }, required: ["oldText", "newText"] } } }, required: ["path", "oldText", "newText"] },
+		prepareArguments: normalize,
+		execute: (id: string, p: any, signal: any, update: any, ctx: any) => createEditToolDefinition(ctx.cwd).execute(id, { path: p.path, edits: asEdits(p) } as any, signal, update, ctx),
+	});
+	// Terminal de verdade no editor: servidores e programas que ficam rodando.
+	pi.registerTool({
+		name: "terminal", label: "terminal",
+		description: "Run a long-lived program (dev server, watcher) in a visible editor terminal. Actions: start (command), read (new output; seconds waits for it), stop, list, http (request to the local server you started). It runs in the real project, not in a copy.",
+		promptSnippet: "Start, read and stop long-running programs such as dev servers, and send HTTP requests to them",
+		promptGuidelines: ["Use terminal, not bash, for servers and anything that does not exit by itself. After changing server code, stop and start it again. Stop what you started when you no longer need it."],
+		parameters: { type: "object", properties: { action: { type: "string", enum: ["start", "read", "stop", "list", "http"] }, command: str("Command, for start"), id: str("Terminal id, for read and stop"), seconds: { type: "number", description: "For read: how long to wait for new output, up to 30" }, method: str("For http: GET, POST, PUT, PATCH or DELETE"), url: str("For http: http://localhost:PORT/path"), body: str("For http: request body"), headers: { type: "object", additionalProperties: { type: "string" }, description: "For http: extra headers, such as Authorization or Cookie" } }, required: ["action"] },
+		execute: async (_id: string, p: any, signal: any, _update: any, ctx: any) => {
+			const r = await ctx.ui.input("venom:terminal", JSON.stringify(p), { signal });
+			const text = typeof r === "string" ? r : "ERRO: cancelado";
+			if (text.startsWith("ERRO: ")) throw new Error(text.slice(6));
+			return { content: [{ type: "text", text }], details: {} };
+		},
+	});
+	// Só o Venom manda este comando. O modelo não tem como chamar.
+	pi.registerCommand("venom-modo", { description: "Uso interno do Venom", handler: async (args: string) => { PLANNING = String(args).trim() === "plano"; MODE = PLANNING ? "readOnly" : START_MODE; } });
+	const viaHost = (kind: string) => async (_id: string, p: any, signal: any, _update: any, ctx: any) => {
+		const r = await ctx.ui.input(`venom:${kind}`, JSON.stringify(p), { signal }), text = typeof r === "string" ? r : "ERRO: cancelado pelo usuário";
+		if (text.startsWith("ERRO: ")) throw new Error(text.slice(6));
+		return { content: [{ type: "text", text }], details: {} };
+	};
+	const list = (items: any, description: string, maxItems: number) => ({ type: "array", items, description, minItems: 1, maxItems });
+	pi.registerTool({
+		name: "ask_user", label: "ask_user",
+		description: "Ask the user up to 3 short multiple-choice questions and wait for the answers. Use only for decisions that change the work and that the code cannot answer.",
+		promptSnippet: "Ask the user short multiple-choice questions",
+		parameters: { type: "object", properties: { questions: list({ type: "object", properties: { question: str("The question, in Portuguese"), options: list({ type: "string" }, "2 to 4 short options; put the recommended one first", 4) }, required: ["question", "options"] }, "Questions", 3) }, required: ["questions"] },
+		execute: viaHost("ask"),
+	});
+	pi.registerTool({
+		name: "explore", label: "explore",
+		description: "Send up to 3 helpers to read the project in parallel, each with its own question. They only read, and each returns a short summary with file names and lines. Use when the answer needs many files; for one or two files use read.",
+		promptSnippet: "Send read-only helpers to investigate the project in parallel",
+		parameters: { type: "object", properties: { questions: list({ type: "string" }, "One self-contained question per helper; helpers do not see this conversation", 3) }, required: ["questions"] },
+		execute: viaHost("explore"),
+	});
+	pi.registerTool({
+		name: "submit_plan", label: "submit_plan",
+		description: "Deliver the final plan for the user to review. Only in plan mode. Use one separate item in steps for each file or change. Read the confirmation it returns: if a step is missing, call it again with all steps; otherwise stop.",
+		parameters: { type: "object", properties: { title: str("Short title, in Portuguese"), summary: str("What will be done and why, in 1 to 3 sentences, in Portuguese"), steps: list({ type: "object", properties: { text: str("What changes in this step, concrete, in Portuguese"), files: { type: "array", items: { type: "string" }, description: "Files it creates or changes" } }, required: ["text"] }, "Steps in order", 12), check: str("How the result will be verified, in Portuguese"), risks: str("What can go wrong or was assumed, in Portuguese; empty if nothing") }, required: ["title", "summary", "steps"] },
+		execute: viaHost("plan"),
+	});
+	pi.registerTool({
+		name: "plan_step", label: "plan_step",
+		description: "Mark a step of the approved plan as started or done, so the user can follow.",
+		parameters: { type: "object", properties: { step: { type: "number", description: "Step number, from 1" }, status: { type: "string", enum: ["doing", "done"] } }, required: ["step", "status"] },
+		execute: viaHost("step"),
+	});
+	pi.registerTool({
+		name: "page", label: "page",
+		description: "Open a page of the local server you started with terminal, in a hidden test browser, and optionally act on it. Returns status, console and network errors, fields, buttons and visible text; the user sees a screenshot. Leave url out to continue on the page already open.",
+		promptSnippet: "Open and try a local web page in a test browser, with console errors",
+		promptGuidelines: ["When you change a web page and the project has a server, start it with terminal, try the changed flow with page and fix the errors it shows. Use made-up test data."],
+		parameters: { type: "object", properties: { url: str("http://localhost:PORT/path"), steps: { type: "array", maxItems: 15, description: "Actions in order", items: { type: "object", properties: { do: { type: "string", enum: ["click", "fill", "press", "wait"] }, target: str("CSS selector or visible text, label or placeholder. For wait: selector or text that must appear"), value: str("For fill: the text or option. For press: Enter, Tab or Escape") }, required: ["do"] } }, size: { type: "string", enum: ["desktop", "mobile"] } } },
+		execute: viaHost("page"),
+	});
+	let pageOk = false;
+	pi.on("agent_start", () => { fails.clear(); pageOk = false; });
+	pi.on("tool_result", async (event: any, ctx: any) => {
+		if (event.isError || (event.toolName !== "write" && event.toolName !== "edit")) return undefined;
+		const file = resolve(ctx.cwd, event.input?.path);
+		const r = await Promise.resolve().then(() => checkText(file, fs.readFileSync(file, "utf8"))).catch(() => undefined);
+		if (!r) return undefined;
+		if (!r.error) { fails.delete(file); return { content: [...event.content, { type: "text", text: `Verificação de sintaxe (${r.by}): ok.` }] }; }
+		const n = (fails.get(file) ?? 0) + 1;
+		fails.set(file, n);
+		const next = n >= 3 ? "Já falhou 3 vezes. Pare e explique o problema ao usuário." : "Leia o arquivo e corrija este erro agora.";
+		return { content: [...event.content, { type: "text", text: `ERRO DE SINTAXE (${r.by}):\n${r.error}\n${next}` }], isError: true };
+	});
+
+	pi.on("tool_call", async (event: any, ctx: any) => {
+		const block = (reason: string) => ({ block: true, reason: `Venom bloqueou: ${reason}. Não tente contornar; avise o usuário.` });
+		const ask = async (kind: string, data: any) => {
+			if (!ctx.hasUI) return block("não há tela para pedir aprovação");
+			const ok = await ctx.ui.confirm(`venom:${kind}`, JSON.stringify(data));
+			return ok === true ? undefined : { block: true, reason: "O usuário recusou esta ação. Pare e pergunte o que ele prefere." };
+		};
+		const tool = event.toolName;
+		const input = event.input ?? {};
+
+		if (tool === "read" || tool === "write" || tool === "edit") {
+			const file = resolve(ctx.cwd, input.path);
+			if (secret(file)) return block("arquivo com segredos");
+			const isIn = inside(ctx.cwd, file);
+			if (tool === "read") return isIn ? undefined : ask("read", { path: file });
+			if (PLANNING) return { block: true, reason: "MODO PLANO: não altere arquivos ainda. Entregue o plano com submit_plan." };
+			if (MODE === "readOnly") return block("modo somente leitura");
+			if (!isIn) return block("o arquivo fica fora do projeto");
+			if (/(^|[\\/])\.git([\\/]|$)/.test(path.relative(real(ctx.cwd), file))) return block("pasta .git");
+			// Testa antes de gravar e antes de incomodar o usuário. Se quebrar um arquivo que estava bom, volta para o modelo.
+			let old = "";
+			try { old = fs.readFileSync(file, "utf8"); } catch {}
+			const pre = preview(tool, input, old);
+			let why = pre.error ? `EDIÇÃO NÃO APLICADA: ${pre.error}\n` : "";
+			if (!why) {
+				const now = await checkText(file, pre.text!).catch(() => undefined);
+				if (now?.error && (!old || !(await checkText(file, old).catch(() => undefined))?.error)) why = `NÃO GRAVADO, ERRO DE SINTAXE (${now.by}):\n${now.error}\n`;
+			}
+			if (why) {
+				const n = (fails.get(file) ?? 0) + 1;
+				fails.set(file, n);
+				return { block: true, reason: why + (n >= 3 ? "Já falhou 3 vezes. Pare e explique o problema ao usuário." : "O arquivo continua como estava. Leia o arquivo de novo e refaça a alteração inteira, com as chaves fechadas.") };
+			}
+			if (MODE === "autoEdit" || MODE === "review" || MODE === "agent") {
+				// Espera o Venom guardar como o arquivo era. Sem isso, uma gravação rápida demais ficaria sem Desfazer.
+				if (ctx.hasUI && (await ctx.ui.input("venom:before", JSON.stringify({ path: input.path }))) !== "ok") return { block: true, reason: "NÃO GRAVADO: o Venom não conseguiu guardar a versão anterior do arquivo. Pare e avise o usuário." };
+				return undefined;
+			}
+			return ask(tool, { path: file, content: input.content, edits: tool === "edit" ? asEdits(input) : undefined });
+		}
+		if (tool === "bash" || tool === "powershell") {
+			const raw = String(input.command ?? ""); let cmd = raw;
+			for (const [re, why] of BANNED) if (re.test(cmd)) return block(why);
+			// O modelo às vezes faz a própria cópia antes de testar. A do Venom já é feita, e sem .env: tira essa parte e avalia só o resto.
+			if (MODE === "agent" && process.env.VENOM_COPY === "1" && tool === "bash") cmd = ownCopy(cmd);
+			if (writesCode(cmd)) return { block: true, reason: "NÃO EXECUTADO: não grave arquivos do projeto pelo terminal. Use a ferramenta edit para mudanças pequenas ou write para o arquivo inteiro. Se elas falharam, leia o erro que deram, corrija o texto e tente de novo." };
+			// Servidor em segundo plano ficaria escondido e rodando depois da tarefa.
+			if (/(^|[^&>|])&(?![&>\d])/.test(cmd.replace(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"/g, "Q"))) return { block: true, reason: "NÃO EXECUTADO: não use & para deixar programas em segundo plano. Use a ferramenta terminal: start abre, http testa, read lê a saída e stop encerra." };
+			const safe = tool === "bash" ? readOnly(cmd, real(ctx.cwd)) : undefined;
+			if (safe) { input.command = safe; return undefined; }
+			if (MODE === "readOnly") return block("modo somente leitura");
+			if (MODE === "agent" && process.env.VENOM_COPY === "1" && tool === "bash" && canCopyRun(cmd)) {
+				let dir: string | undefined; try { dir = copyProject(real(ctx.cwd)); } catch {}
+				if (dir) { input.command = `cd '${dir.replace(/\\/g, "/").replace(/'/g, "'\\''")}' && ${cmd}`; input.timeout = Math.min(Number(input.timeout) || 60, 120); return undefined; }
+			}
+			return ask("command", { command: raw });
+		}
+		if (tool === "ask_user" || tool === "explore" || tool === "plan_step") return undefined;
+		if (tool === "submit_plan") return PLANNING ? undefined : { block: true, reason: "Só use submit_plan no modo plano. Faça a tarefa." };
+		if (tool === "page") {
+			const acts = (input.steps ?? []).filter((s: any) => s.do !== "wait"); if (!acts.length || pageOk) return undefined;
+			if (MODE === "readOnly") return block("modo somente leitura");
+			const no = await ask("command", { command: `${input.url || "página aberta"}\n${acts.map((s: any) => (s.do === "fill" ? `preencher ${s.target}: ${s.value}` : s.do === "press" ? `tecla ${s.value}` : `clicar em ${s.target}`)).join("\n")}\n\nVale para os próximos passos na página até esta tarefa acabar.`, http: true, page: true });
+			if (!no) pageOk = true; return no;
+		}
+		if (tool === "terminal") {
+			if (["read", "stop", "list"].includes(input.action)) return undefined;
+			if (MODE === "readOnly") return block("modo somente leitura");
+			if (input.action === "http") return /^get$/i.test(input.method || "GET") ? undefined : ask("command", { command: `${String(input.method).toUpperCase()} ${input.url}${input.body ? "\n" + input.body : ""}`, http: true });
+			if (input.action !== "start") return block("ação desconhecida");
+			const cmd = String(input.command ?? "").trim();
+			if (!cmd) return { block: true, reason: "Falta o comando." };
+			for (const [re, why] of BANNED) if (re.test(cmd)) return block(why);
+			if (writesCode(cmd)) return block("não grave arquivos pelo terminal");
+			return ask("command", { command: cmd, live: true });
+		}
+		return ask("tool", { tool, input });
+	});
+}

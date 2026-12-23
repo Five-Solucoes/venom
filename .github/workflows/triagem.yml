@@ -1,0 +1,42 @@
+# Organiza bugs e sugestões: marca a área escolhida no formulário e fecha o que ficou sem resposta.
+name: Triagem
+on:
+  issues:
+    types: [opened]
+  schedule:
+    - cron: "20 11 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  area:
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-latest
+    permissions: { issues: write }
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TEXTO: ${{ github.event.issue.body }}
+          NUMERO: ${{ github.event.issue.number }}
+        run: |
+          AREA=$(printf '%s\n' "$TEXTO" | tr -d '\r' | awk '/^### Onde aconteceu\?/{f=1;next} f&&NF{print;exit}')
+          case "$AREA" in
+            "Agentes e chat") L="área: agentes";; "Commit e Git") L="área: git";; "Conexões e modelos") L="área: conexões";; "Autocompletar e Ctrl+K") L="área: autocompletar";;
+            "Atalhos e navegação") L="área: navegação";; "Linguagens") L="área: linguagens";; "Instalação e atualização") L="área: instalação";; *) exit 0;;
+          esac
+          gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --add-label "$L"
+  paradas:
+    if: github.event_name != 'issues'
+    runs-on: ubuntu-latest
+    permissions: { issues: write }
+    steps:
+      - uses: actions/stale@v11
+        with:
+          only-labels: "falta informação"
+          days-before-stale: 14
+          days-before-close: 14
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          stale-issue-label: parada
+          stale-issue-message: "Ainda falta a informação pedida acima. Sem resposta, esta conversa fecha em 14 dias."
+          close-issue-message: "Fechada por falta de informação. Se ainda acontecer, responda aqui que ela volta."

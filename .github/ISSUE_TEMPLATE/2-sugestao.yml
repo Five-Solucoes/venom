@@ -1,0 +1,26 @@
+name: Sugestão
+description: Uma ideia para melhorar o Venom
+labels: ["enhancement", "triagem"]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: Que problema isso resolve?
+      placeholder: Quando trabalho em dois projetos, eu perco...
+    validations: { required: true }
+  - type: textarea
+    id: ideia
+    attributes:
+      label: Como você imagina a solução?
+    validations: { required: true }
+  - type: dropdown
+    id: area
+    attributes:
+      label: Onde aconteceu?
+      description: Em que parte do Venom isso entraria.
+      options: [Agentes e chat, Commit e Git, Conexões e modelos, Autocompletar e Ctrl+K, Atalhos e navegação, Linguagens, Instalação e atualização, Outro]
+    validations: { required: true }
+  - type: textarea
+    id: exemplo
+    attributes:
+      label: Algum programa já faz isso bem?

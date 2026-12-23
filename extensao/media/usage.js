@@ -1,0 +1,23 @@
+"use strict";
+const api = acquireVsCodeApi(), $ = (i) => document.getElementById(i); let data = null, span = "hoje";
+const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x !== undefined) e.textContent = x; return e; };
+const num = (n) => (n >= 1e6 ? (n / 1e6).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " mi" : n >= 1e4 ? Math.round(n / 1e3).toLocaleString("pt-BR") + " mil" : n.toLocaleString("pt-BR"));
+const time = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`; };
+const until = (iso) => { const m = Math.max(0, Math.round((new Date(iso) - Date.now()) / 60000)); return m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} d ${Math.floor((m % 1440) / 60)} h`; };
+const bar = (p, cls) => { const w = el("div", "track " + (cls || "")), f = el("div", "fill"); f.style.width = Math.max(p > 0 ? 1 : 0, p) + "%"; w.append(f); return w; };
+function draw() {
+  if (!data) return; const go = $("go"); go.textContent = "";
+  if (data.go?.length) for (const m of data.go) { const c = el("div", "meter"), h = el("div", "mh"), warn = m.full ? "full" : m.percent >= 80 ? "warn" : ""; h.append(el("span", "", m.name), el("strong", "", m.percent > 0 || !m.share ? `${m.percent}% usado` : "menos de 1%")); const b = bar(Math.max(m.percent, m.share || 0), warn); b.setAttribute("role", "meter"); b.setAttribute("aria-valuenow", m.percent); b.setAttribute("aria-valuemin", 0); b.setAttribute("aria-valuemax", 100); b.setAttribute("aria-label", m.name); c.append(h, b, el("small", "", (m.full ? "Limite atingido. " : warn ? "Perto do limite. " : "") + `Zera em ${until(m.reset)}`)); if (m.usd) c.append(el("small", "est", `Pelo Venom: cerca de US$ ${m.usd.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}, ou ${m.share < 0.01 ? "menos de 0,01" : m.share.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`)); go.append(c); }
+  else go.append(el("p", "mut", data.goError ? `Não consegui consultar o Go: ${data.goError}.` : data.goOff ? "OpenCode Go não configurado. Ligue em Provedores de reserva." : "Consultando o OpenCode Go…"));
+  const rows = data.by[span], sum = (k) => rows.reduce((n, r) => n + r[k], 0), total = sum("i") + sum("o"), top = Math.max(1, ...rows.map((r) => r.i + r.o));
+  $("tot").textContent = rows.length ? `${num(total)} tokens em ${sum("n")} ${sum("n") === 1 ? "pedido" : "pedidos"}` : "";
+  const tb = $("rows"); tb.textContent = ""; $("table").hidden = !rows.length; $("none").hidden = !!rows.length;
+  for (const r of rows) { const tr = el("tr"), n = el("th"); n.scope = "row"; n.append(el("div", "", r.name), bar(((r.i + r.o) / top) * 100)); tr.append(n); for (const v of [num(r.i + r.o), num(r.i), num(r.o), r.n, r.n ? (r.ms / r.n / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " s" : "–"]) tr.append(el("td", "", String(v))); const b = el("td", r.bad ? "bad" : "", r.bad ? String(r.bad) : "0"); if (r.why) b.title = "Última: " + r.why; tr.append(b); tb.append(tr); }
+  document.querySelectorAll("#span button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.s === span));
+  const ds = $("days"), max = Math.max(1, ...data.days.map((d) => d.v)); ds.textContent = ""; data.days.forEach((d, i) => { const c = el("div", "day"), col = el("div", "col"), f = el("div", "up"); f.style.height = d.v ? Math.max(2, (d.v / max) * 100) + "%" : "0"; col.append(f); const show = d.v && (d.v === max || i === data.days.length - 1); c.append(el("span", "v", show ? num(d.v) : ""), col, el("small", "", i % 2 === 1 || data.days.length < 8 ? d.day : "")); c.tabIndex = 0; c.dataset.tip = `${d.day}: ${num(d.v)} tokens`; c.setAttribute("aria-label", c.dataset.tip); ds.append(c); });
+  const ts = $("tasks"); ts.textContent = ""; if (!data.tasks.length) ts.append(el("p", "mut", "Nenhuma tarefa ainda.")); for (const t of data.tasks) { const r = el("div", "task"), a = el("div", "ta"); a.append(el("div", "tt", t.title), el("small", "", `${t.project} · ${t.names.join(", ")}`)); r.append(a, el("span", "", `${num(t.tokens)} tokens`), el("span", "", `${t.n} ${t.n === 1 ? "pedido" : "pedidos"}`), el("span", "", time(t.ms))); ts.append(r); }
+  $("live").textContent = data.live ? `Agora: ${data.live}` : ""; $("live").hidden = !data.live;
+}
+document.querySelectorAll("#span button").forEach((b) => (b.onclick = () => { span = b.dataset.s; draw(); }));
+$("again").onclick = () => api.postMessage({ t: "again" });
+addEventListener("message", (e) => { data = { ...data, ...e.data }; draw(); }); api.postMessage({ t: "ready" });

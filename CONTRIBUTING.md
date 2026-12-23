@@ -1,0 +1,31 @@
+# Como contribuir
+
+1. Para algo maior que um conserto pequeno, abra uma [sugestão](https://github.com/Five-Solucoes/venom/issues/new/choose) antes, para não perder trabalho.
+2. Faça um fork, crie uma branch e mude um assunto por vez.
+3. Rode os testes: `cd testes && npm ci && npm test`. Precisa do Node 24.
+4. Abra o pull request para a `main` e preencha o modelo.
+
+Ninguém grava direto na `main`. Todo pull request passa pelos testes automáticos e pela aprovação de quem cuida do projeto. Ao enviar, você concorda que a Five Soluções use a sua mudança no Venom.
+
+## Onde fica cada coisa
+
+| Pasta | O que tem |
+|---|---|
+| `extensao/` | O Venom: agentes, conexões, navegação e telas (`media/`) |
+| `extensao/guard.ts` | O que o agente pode ler, gravar e rodar. Mudança aqui pede teste e explicação |
+| `extensao/keys.js` | Atalhos. Depois de mudar, rode `node extensao/keys.js` para atualizar o `package.json` |
+| `instalador/` | Monta o programa e o `Venom-Setup.exe` |
+| `testes/` | Testes, com projetos de exemplo |
+
+## Testar no Venom
+
+Na pasta `extensao`, rode `npx @vscode/vsce package --no-dependencies --skip-license`. No Venom, Ctrl+Shift+A, "Instalar do VSIX".
+
+## Como um bug anda
+
+`triagem` → `confirmado` com uma prioridade → pull request → versão nova. Se faltar algo, ele recebe `falta informação` e fecha sozinho depois de 28 dias sem resposta.
+
+## Publicar uma versão (administradores)
+
+1. Mude a versão em `extensao/keys.js`, rode `node extensao/keys.js` e junte na `main`.
+2. Crie a etiqueta `vX.Y.Z` nesse commit. O GitHub monta o instalador e publica. O Venom avisa quem já usa.

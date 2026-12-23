@@ -1,0 +1,13 @@
+node_modules/
+.tmp/
+instalador/base/
+instalador/app/
+instalador/node/
+instalador/arquivos.nsh
+instalador/v.nsi
+*.vsix
+*.exe
+.env
+.env.*
+!.env.example
+*.log

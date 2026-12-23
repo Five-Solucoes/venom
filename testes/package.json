@@ -1,0 +1,6 @@
+{
+  "name": "venom-testes",
+  "private": true,
+  "scripts": { "test": "node rodar.mjs" },
+  "dependencies": { "@earendil-works/pi-coding-agent": "1.11.0", "typescript": "6.0.3" }
+}

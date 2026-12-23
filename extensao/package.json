@@ -1,0 +1,963 @@
+{
+  "name": "venom",
+  "displayName": "Venom",
+  "description": "Agente de programação local na lateral do editor, com aprovação antes de alterar arquivos ou rodar comandos.",
+  "version": "0.21.0",
+  "publisher": "five",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.106.0"
+  },
+  "categories": [
+    "AI",
+    "Chat"
+  ],
+  "icon": "media/icon.png",
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Em pasta não confiável, o agente fica desligado e o painel só mostra o botão para confiar."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "venom",
+          "title": "Venom",
+          "icon": "media/icon.svg"
+        }
+      ],
+      "activitybar": [
+        {
+          "id": "venom-projetos",
+          "title": "Projetos do Venom",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "venom": [
+        {
+          "type": "webview",
+          "id": "venom.chat",
+          "name": "Agente",
+          "icon": "media/icon.svg"
+        }
+      ],
+      "venom-projetos": [
+        {
+          "id": "venom.projects",
+          "name": "Projetos",
+          "icon": "media/icon.svg",
+          "when": "isWorkspaceTrusted"
+        }
+      ]
+    },
+    "themes": [
+      {
+        "label": "Venom",
+        "uiTheme": "vs-dark",
+        "path": "./themes/venom.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "venom.focus",
+        "title": "Venom: Abrir o agente"
+      },
+      {
+        "command": "venom.new",
+        "title": "Nova conversa",
+        "category": "Venom",
+        "icon": "$(add)"
+      },
+      {
+        "command": "venom.stop",
+        "title": "Venom: Parar"
+      },
+      {
+        "command": "venom.model",
+        "title": "Escolher modelo",
+        "category": "Venom",
+        "icon": "$(chip)"
+      },
+      {
+        "command": "venom.ask",
+        "title": "Venom: Perguntar sobre a seleção"
+      },
+      {
+        "command": "venom.start",
+        "title": "Venom: Página inicial"
+      },
+      {
+        "command": "venom.test",
+        "title": "Venom: Comando de teste do projeto"
+      },
+      {
+        "command": "venom.history",
+        "title": "Venom: Conversas salvas",
+        "icon": "$(history)"
+      },
+      {
+        "command": "venom.usage",
+        "title": "Venom: Uso dos modelos",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "venom.trust",
+        "title": "Venom: Confiar ou não nesta pasta"
+      },
+      {
+        "command": "venom.commit",
+        "title": "Venom: Fazer commit",
+        "icon": "$(git-commit)"
+      },
+      {
+        "command": "venom.projects.refresh",
+        "title": "Atualizar projetos",
+        "category": "Venom",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "venom.projects.talk",
+        "title": "Abrir conversa",
+        "category": "Venom"
+      },
+      {
+        "command": "venom.projects.open",
+        "title": "Abrir aqui",
+        "category": "Venom",
+        "icon": "$(arrow-right)"
+      },
+      {
+        "command": "venom.projects.window",
+        "title": "Abrir em janela nova",
+        "category": "Venom",
+        "icon": "$(empty-window)"
+      },
+      {
+        "command": "venom.projects.hide",
+        "title": "Tirar da lista (não apaga nada)",
+        "category": "Venom"
+      },
+      {
+        "command": "venom.inline",
+        "title": "Editar este trecho com o Venom",
+        "category": "Venom",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "venom.inline.yes",
+        "title": "Aceitar a mudança",
+        "category": "Venom"
+      },
+      {
+        "command": "venom.inline.no",
+        "title": "Desfazer a mudança",
+        "category": "Venom"
+      },
+      {
+        "command": "venom.inline.diff",
+        "title": "Ver antes e depois",
+        "category": "Venom"
+      },
+      {
+        "command": "venom.inline.again",
+        "title": "Ajustar o pedido",
+        "category": "Venom"
+      },
+      {
+        "command": "venom.rules",
+        "title": "Venom: Regras do projeto"
+      },
+      {
+        "command": "venom.copy",
+        "title": "Agente em paralelo (nova cópia de trabalho)",
+        "category": "Venom",
+        "icon": "$(repo-forked)"
+      },
+      {
+        "command": "venom.copy.bring",
+        "title": "Trazer as mudanças para o projeto",
+        "category": "Venom",
+        "icon": "$(git-merge)"
+      },
+      {
+        "command": "venom.copy.drop",
+        "title": "Remover esta cópia",
+        "category": "Venom"
+      },
+      {
+        "command": "venom.agents",
+        "title": "Tela de agentes",
+        "category": "Venom",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "venom.config",
+        "title": "Conexões e modelos",
+        "category": "Venom",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "venom.reload",
+        "title": "Recarregar na versão nova",
+        "category": "Venom"
+      },
+      {
+        "command": "venom.setup",
+        "title": "Preparar o Venom",
+        "category": "Venom"
+      },
+      {
+        "command": "venom.keys",
+        "title": "Ver os atalhos do teclado",
+        "category": "Venom"
+      },
+      {
+        "command": "venom.langs",
+        "title": "Linguagens",
+        "category": "Venom"
+      },
+      {
+        "command": "venom.update",
+        "title": "Procurar atualização",
+        "category": "Venom"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "venom.new",
+          "when": "view == venom.chat",
+          "group": "navigation@1"
+        },
+        {
+          "command": "venom.history",
+          "when": "view == venom.chat",
+          "group": "navigation@2"
+        },
+        {
+          "command": "venom.usage",
+          "when": "view == venom.chat",
+          "group": "navigation@3"
+        },
+        {
+          "command": "venom.model",
+          "when": "view == venom.chat",
+          "group": "navigation@4"
+        },
+        {
+          "command": "venom.commit",
+          "when": "view == venom.chat && isWorkspaceTrusted",
+          "group": "navigation@5"
+        },
+        {
+          "command": "workbench.action.files.openFolder",
+          "when": "view == venom.projects",
+          "group": "1"
+        },
+        {
+          "command": "venom.projects.refresh",
+          "when": "view == venom.projects",
+          "group": "navigation@1"
+        },
+        {
+          "command": "venom.copy",
+          "when": "view == venom.projects",
+          "group": "navigation@2"
+        },
+        {
+          "command": "venom.agents",
+          "when": "view == venom.chat && isWorkspaceTrusted",
+          "group": "navigation@0"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "venom.ask",
+          "when": "editorHasSelection",
+          "group": "1_venom"
+        },
+        {
+          "command": "venom.inline",
+          "when": "!editorReadonly",
+          "group": "1_venom"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "venom.projects.open",
+          "when": "view == venom.projects && viewItem == projeto",
+          "group": "inline@1"
+        },
+        {
+          "command": "venom.projects.window",
+          "when": "view == venom.projects && viewItem == projeto",
+          "group": "inline@2"
+        },
+        {
+          "command": "venom.projects.hide",
+          "when": "view == venom.projects && viewItem == projeto",
+          "group": "2"
+        },
+        {
+          "command": "venom.projects.window",
+          "when": "view == venom.projects && viewItem == copia",
+          "group": "inline@1"
+        },
+        {
+          "command": "venom.copy.bring",
+          "when": "view == venom.projects && viewItem == copia",
+          "group": "inline@2"
+        },
+        {
+          "command": "venom.copy.drop",
+          "when": "view == venom.projects && viewItem == copia",
+          "group": "2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "venom.projects.talk",
+          "when": "false"
+        },
+        {
+          "command": "venom.projects.open",
+          "when": "false"
+        },
+        {
+          "command": "venom.projects.window",
+          "when": "false"
+        },
+        {
+          "command": "venom.projects.hide",
+          "when": "false"
+        },
+        {
+          "command": "venom.inline.yes",
+          "when": "venom.inline"
+        },
+        {
+          "command": "venom.inline.no",
+          "when": "venom.inline"
+        },
+        {
+          "command": "venom.inline.diff",
+          "when": "venom.inline"
+        },
+        {
+          "command": "venom.inline.again",
+          "when": "venom.inline"
+        },
+        {
+          "command": "venom.copy.bring",
+          "when": "false"
+        },
+        {
+          "command": "venom.copy.drop",
+          "when": "false"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "venom.focus",
+        "key": "ctrl+l",
+        "mac": "cmd+l"
+      },
+      {
+        "command": "venom.ask",
+        "key": "ctrl+shift+l",
+        "mac": "cmd+shift+l",
+        "when": "editorHasSelection"
+      },
+      {
+        "command": "venom.trust",
+        "key": "ctrl+alt+t"
+      },
+      {
+        "command": "venom.inline",
+        "key": "ctrl+k",
+        "mac": "cmd+k",
+        "when": "editorTextFocus && !editorReadonly"
+      },
+      {
+        "command": "venom.inline.yes",
+        "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "when": "editorTextFocus && venom.inline"
+      },
+      {
+        "command": "venom.inline.no",
+        "key": "escape",
+        "when": "editorTextFocus && (venom.inline || venom.inlineBusy) && !suggestWidgetVisible && !findWidgetVisible"
+      },
+      {
+        "command": "venom.agents",
+        "key": "ctrl+alt+a"
+      },
+      {
+        "key": "ctrl+b",
+        "command": "editor.action.revealDefinition",
+        "when": "config.venom.keymap == 'phpstorm' && editorFocus"
+      },
+      {
+        "key": "ctrl+alt+b",
+        "command": "editor.action.goToImplementation",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "ctrl+shift+b",
+        "command": "editor.action.goToTypeDefinition",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "alt+f7",
+        "command": "editor.action.goToReferences",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "ctrl+alt+f7",
+        "command": "editor.action.referenceSearch.trigger",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "ctrl+shift+i",
+        "command": "editor.action.peekDefinition",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "ctrl+alt+left",
+        "command": "workbench.action.navigateBack",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "ctrl+alt+right",
+        "command": "workbench.action.navigateForward",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "ctrl+shift+backspace",
+        "command": "workbench.action.navigateToLastEditLocation",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "ctrl+f12",
+        "command": "workbench.action.gotoSymbol",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "ctrl+g",
+        "command": "workbench.action.gotoLine",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "ctrl+alt+h",
+        "command": "references-view.showCallHierarchy",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "f2",
+        "command": "editor.action.marker.nextInFiles",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "shift+f2",
+        "command": "editor.action.marker.prevInFiles",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "shift shift",
+        "command": "workbench.action.quickOpen",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "ctrl+n",
+        "command": "workbench.action.showAllSymbols",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus && activeWebviewPanelId != 'venom.agentes'"
+      },
+      {
+        "key": "ctrl+shift+n",
+        "command": "workbench.action.quickOpen",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "ctrl+alt+shift+n",
+        "command": "workbench.action.showAllSymbols",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "ctrl+e",
+        "command": "workbench.action.openPreviousEditorFromHistory",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus && !inQuickOpen"
+      },
+      {
+        "key": "ctrl+shift+a",
+        "command": "workbench.action.showCommands",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "ctrl+shift+f",
+        "command": "workbench.action.findInFiles",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "ctrl+shift+r",
+        "command": "workbench.action.replaceInFiles",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "ctrl+r",
+        "command": "editor.action.startFindReplaceAction",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "ctrl+d",
+        "command": "editor.action.duplicateSelection",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "ctrl+y",
+        "command": "editor.action.deleteLines",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "ctrl+w",
+        "command": "editor.action.smartSelect.expand",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "ctrl+shift+w",
+        "command": "editor.action.smartSelect.shrink",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "alt+j",
+        "command": "editor.action.addSelectionToNextFindMatch",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "alt+shift+j",
+        "command": "cursorUndo",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "ctrl+alt+shift+j",
+        "command": "editor.action.selectHighlights",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "alt+shift+up",
+        "command": "editor.action.moveLinesUpAction",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "alt+shift+down",
+        "command": "editor.action.moveLinesDownAction",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "ctrl+shift+up",
+        "command": "editor.action.moveLinesUpAction",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "ctrl+shift+down",
+        "command": "editor.action.moveLinesDownAction",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "ctrl+shift+j",
+        "command": "editor.action.joinLines",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "ctrl+shift+u",
+        "command": "editor.action.transformToUppercase",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "ctrl+shift+/",
+        "command": "editor.action.blockComment",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "shift+enter",
+        "command": "editor.action.insertLineAfter",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly && !suggestWidgetVisible"
+      },
+      {
+        "key": "alt+enter",
+        "command": "editor.action.quickFix",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && editorHasCodeActionsProvider && !editorReadonly"
+      },
+      {
+        "key": "ctrl+q",
+        "command": "editor.action.showHover",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "ctrl+p",
+        "command": "editor.action.triggerParameterHints",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && editorHasSignatureHelpProvider"
+      },
+      {
+        "key": "ctrl+alt+l",
+        "command": "editor.action.formatDocument",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "ctrl+alt+o",
+        "command": "editor.action.organizeImports",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "shift+f6",
+        "command": "editor.action.rename",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && editorHasRenameProvider && !editorReadonly"
+      },
+      {
+        "key": "ctrl+alt+shift+t",
+        "command": "editor.action.refactor",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "alt+insert",
+        "command": "editor.action.sourceAction",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "ctrl+alt+m",
+        "command": "editor.action.codeAction",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly",
+        "args": {
+          "kind": "refactor.extract.function",
+          "apply": "ifSingle"
+        }
+      },
+      {
+        "key": "ctrl+alt+v",
+        "command": "editor.action.codeAction",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus && !editorReadonly",
+        "args": {
+          "kind": "refactor.extract.constant",
+          "apply": "ifSingle"
+        }
+      },
+      {
+        "key": "ctrl+numpad_add",
+        "command": "editor.unfold",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "ctrl+numpad_subtract",
+        "command": "editor.fold",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "alt+1",
+        "command": "workbench.view.explorer",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "alt+9",
+        "command": "workbench.view.scm",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "alt+f12",
+        "command": "workbench.action.terminal.toggleTerminal",
+        "when": "config.venom.keymap == 'phpstorm'"
+      },
+      {
+        "key": "alt+right",
+        "command": "workbench.action.nextEditor",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "alt+left",
+        "command": "workbench.action.previousEditor",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "ctrl+f4",
+        "command": "workbench.action.closeActiveEditor",
+        "when": "config.venom.keymap == 'phpstorm'"
+      },
+      {
+        "key": "ctrl+shift+f12",
+        "command": "workbench.action.toggleZenMode",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "ctrl+alt+s",
+        "command": "workbench.action.openSettings",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "ctrl+f8",
+        "command": "editor.debug.action.toggleBreakpoint",
+        "when": "config.venom.keymap == 'phpstorm' && editorTextFocus"
+      },
+      {
+        "key": "shift+f10",
+        "command": "workbench.action.debug.run",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus"
+      },
+      {
+        "key": "shift+f9",
+        "command": "workbench.action.debug.start",
+        "when": "config.venom.keymap == 'phpstorm' && !terminalFocus && !inDebugMode"
+      },
+      {
+        "key": "f8",
+        "command": "workbench.action.debug.stepOver",
+        "when": "config.venom.keymap == 'phpstorm' && inDebugMode"
+      },
+      {
+        "key": "f7",
+        "command": "workbench.action.debug.stepInto",
+        "when": "config.venom.keymap == 'phpstorm' && inDebugMode"
+      },
+      {
+        "key": "shift+f8",
+        "command": "workbench.action.debug.stepOut",
+        "when": "config.venom.keymap == 'phpstorm' && inDebugMode"
+      },
+      {
+        "key": "f9",
+        "command": "workbench.action.debug.continue",
+        "when": "config.venom.keymap == 'phpstorm' && inDebugMode"
+      }
+    ],
+    "configuration": {
+      "title": "Venom",
+      "properties": {
+        "venom.ollamaUrl": {
+          "type": "string",
+          "default": "http://localhost:11434",
+          "scope": "machine",
+          "description": "Endereço do Ollama."
+        },
+        "venom.model": {
+          "type": "string",
+          "default": "bonsai-2:4b",
+          "scope": "machine",
+          "description": "Modelo rápido, para tarefas simples. Precisa ter suporte a ferramentas (tools)."
+        },
+        "venom.contextWindow": {
+          "type": "number",
+          "default": 16384,
+          "minimum": 4096,
+          "scope": "machine",
+          "description": "Contexto em tokens. Mais contexto usa mais memória e fica mais lento."
+        },
+        "venom.thinking": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Deixa o modelo pensar antes de responder. Melhora um pouco, mas demora bem mais."
+        },
+        "venom.approval": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "review",
+            "ask",
+            "autoEdit",
+            "readOnly"
+          ],
+          "enumDescriptions": [
+            "Edita e roda testes sozinho em uma cópia descartável. No final você mantém ou desfaz.",
+            "Edita direto e no final você mantém ou desfaz. Comandos continuam pedindo aprovação.",
+            "Pede aprovação para editar e para rodar comandos.",
+            "Edita sem perguntar dentro do projeto. Comandos continuam pedindo aprovação.",
+            "Só lê. Não edita nem roda comandos."
+          ],
+          "default": "ask",
+          "scope": "machine",
+          "description": "O que o agente pode fazer sem perguntar."
+        },
+        "venom.piPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Caminho do cli.js do Pi. Vazio: procura sozinho."
+        },
+        "venom.autocomplete.mode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "manual",
+            "auto"
+          ],
+          "enumDescriptions": [
+            "Desligado.",
+            "Só quando você pedir (Alt+\\).",
+            "Enquanto digita."
+          ],
+          "default": "auto",
+          "scope": "machine",
+          "description": "Autocomplete com modelo local."
+        },
+        "venom.autocomplete.model": {
+          "type": "string",
+          "default": "huihui_ai/qwen2.5-coder-abliterate:3b",
+          "scope": "machine",
+          "description": "Modelo do autocomplete. Precisa ter a capacidade insert."
+        },
+        "venom.openOnStart": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Abre o agente na lateral na primeira vez em cada projeto."
+        },
+        "venom.strongModel": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Modelo forte, para tarefas difíceis. Vazio: usa só o rápido."
+        },
+        "venom.routing": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "fast",
+            "strong",
+            "cloud"
+          ],
+          "enumDescriptions": [
+            "Escolhe pela dificuldade e sobe para o forte se o rápido falhar.",
+            "Sempre o rápido.",
+            "Sempre o forte.",
+            "Sempre o Gemini."
+          ],
+          "default": "auto",
+          "scope": "machine",
+          "description": "Como escolher entre o modelo rápido e o forte."
+        },
+        "venom.cloudModel": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Modelo do Gemini para tarefas difíceis. Escolhido em Conexões e modelos."
+        },
+        "venom.keymap": {
+          "type": "string",
+          "enum": [
+            "phpstorm",
+            "vscode"
+          ],
+          "default": "phpstorm",
+          "enumDescriptions": [
+            "Atalhos do PhpStorm: Ctrl+B vai para a função, Shift duas vezes busca em tudo",
+            "Atalhos do VS Code"
+          ],
+          "description": "Conjunto de atalhos do teclado."
+        },
+        "venom.usages": {
+          "type": "boolean",
+          "default": true,
+          "description": "Mostrar quantas vezes cada função é usada, em cima dela."
+        },
+        "venom.updates": {
+          "type": "string",
+          "default": "Five-Solucoes/venom",
+          "scope": "application",
+          "description": "Repositório do GitHub com as versões do Venom, no formato dono/nome. Vazio desliga o aviso."
+        }
+      }
+    },
+    "viewsWelcome": [
+      {
+        "view": "venom.projects",
+        "contents": "Os projetos que você abrir aparecem aqui, com as conversas de cada um.\n[Abrir pasta](command:workbench.action.files.openFolder)"
+      }
+    ],
+    "configurationDefaults": {
+      "editor.linkedEditing": true,
+      "emmet.triggerExpansionOnTab": true,
+      "emmet.includeLanguages": {
+        "javascript": "javascriptreact",
+        "vue": "html",
+        "svelte": "html",
+        "astro": "html",
+        "blade": "html"
+      },
+      "js/ts.updateImportsOnFileMove.enabled": "always"
+    },
+    "languages": [
+      {
+        "id": "vue",
+        "aliases": [
+          "Vue"
+        ],
+        "extensions": [
+          ".vue"
+        ],
+        "configuration": "./themes/componente.json"
+      },
+      {
+        "id": "svelte",
+        "aliases": [
+          "Svelte"
+        ],
+        "extensions": [
+          ".svelte"
+        ],
+        "configuration": "./themes/componente.json"
+      },
+      {
+        "id": "astro",
+        "aliases": [
+          "Astro"
+        ],
+        "extensions": [
+          ".astro"
+        ],
+        "configuration": "./themes/componente.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "vue",
+        "scopeName": "text.html.venom.vue",
+        "path": "./themes/vue.tmLanguage.json",
+        "embeddedLanguages": {
+          "source.js": "javascript",
+          "source.css": "css"
+        }
+      },
+      {
+        "language": "svelte",
+        "scopeName": "text.html.venom.svelte",
+        "path": "./themes/svelte.tmLanguage.json",
+        "embeddedLanguages": {
+          "source.js": "javascript",
+          "source.css": "css"
+        }
+      },
+      {
+        "language": "astro",
+        "scopeName": "text.html.venom.astro",
+        "path": "./themes/astro.tmLanguage.json",
+        "embeddedLanguages": {
+          "source.js": "javascript",
+          "source.css": "css"
+        }
+      }
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Five-Solucoes/venom"
+  }
+}

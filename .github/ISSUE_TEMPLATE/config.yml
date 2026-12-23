@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Falha de segurança
+    url: https://github.com/Five-Solucoes/venom/security/advisories/new
+    about: Conte em particular. Não abra um bug público para isso.
