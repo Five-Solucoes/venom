@@ -33,6 +33,7 @@ function hooks(root) { let j = {}; try { j = JSON.parse(fs.readFileSync(own(root
 // Um projeto baixado pode trazer hooks. Nenhum roda antes de você liberar aquele texto exato.
 const stamp = (event, cmd) => crypto.createHash("sha256").update(event + "\0" + cmd).digest("hex").slice(0, 24);
 function saveHook(root, event, cmd) { if (!EVENTS[event]) throw new Error("Hook desconhecido."); const f = path.join(root, FILE), h = hooks(root); if (h.bad) throw new Error(h.bad); if (cmd) h[event] = cmd; else delete h[event]; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(h, null, 2) + "\n"); }
-// {arquivo} vira o caminho entre aspas. Nome com caractere especial fica de fora: ele viraria parte do comando.
-function lines(cmd, files) { if (!cmd.includes("{arquivo}")) return [cmd]; return files.filter((f) => /^[\p{L}\p{N} ._\-/()[\]@+,=]+$/u.test(f) && !/(^|\/)-/.test(f)).slice(0, 30).map((f) => cmd.replace(/["']?\{arquivo\}["']?/g, () => `"${f}"`)); }
+// {arquivo} vira o caminho entre aspas; {arquivo:js,ts} limita aos tipos. Nome com caractere especial fica de fora: ele viraria parte do comando.
+const SPOT = /["']?\{arquivo(?::([\w.,\s]+))?\}["']?/g;
+function lines(cmd, files) { const m = [...cmd.matchAll(SPOT)]; if (!m.length) return [cmd]; const ext = m[0][1]?.split(",").map((x) => "." + x.trim().replace(/^\./, "").toLowerCase()).filter((x) => x.length > 1); return files.filter((f) => /^[\p{L}\p{N} ._\-/()[\]@+,=]+$/u.test(f) && !/(^|\/)-/.test(f) && (!ext?.length || ext.some((x) => f.toLowerCase().endsWith(x)))).slice(0, 30).map((f) => cmd.replace(SPOT, () => `"${f}"`)); }
 module.exports = { list, find, called, hint, create, hooks, stamp, saveHook, lines, EVENTS, FILE };

@@ -2,7 +2,7 @@
   "name": "venom",
   "displayName": "Venom",
   "description": "Agente de programação local na lateral do editor, com aprovação antes de alterar arquivos ou rodar comandos.",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "publisher": "five",
   "private": true,
   "license": "UNLICENSED",
@@ -978,6 +978,12 @@
           "default": [],
           "scope": "application",
           "description": "Comandos que o agente nunca roda. Edite em Configurações > Permissões."
+        },
+        "venom.voice.mic": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Microfone usado para falar com o agente. Vazio: o padrão do Windows."
         }
       }
     },

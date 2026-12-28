@@ -28,13 +28,15 @@ async function paid(id, key) {
   let j; try { j = JSON.parse(t); } catch { throw new Error("O endereço respondeu, mas não parece uma API compatível. Confira se ele termina em /v1."); } const f = FIT[id], all = (j.data || j.models || []).map((x) => ({ id: String(x.id || x.name || x), at: x.created_at ? Date.parse(x.created_at) : (x.created || 0) * 1000 })).filter((x) => f.ok.test(x.id) && !NOT.test(x.id));
   const list = all.sort((a, b) => b.at - a.at || ver(b.id) - ver(a.id) || a.id.localeCompare(b.id)).map((x) => x.id).slice(0, 60); if (!list.length) throw new Error("Esta chave não dá acesso a nenhum modelo que sirva para o agente."); return { list, best: list.find((x) => f.best.test(x)) || list[0] };
 }
+// Quais modelos usar e em que ordem: a sua escolha, se ainda existir; senão, os três primeiros.
+function arrange(list, choice) { const on = (choice || []).filter((x) => list.includes(x)); return on.length ? on : list.slice(0, 3); }
 // Confere a chave e devolve os modelos grátis que servem para o agente.
 async function check(id, key) {
   if (id === "opencode") {
     const info = async (p) => { const r = await fetch(URLS.opencodeInfo + p, { headers: head(key), signal: AbortSignal.timeout(30000) }); return { r, t: await r.text() }; }, u = await info("/usage");
     if (u.r.status === 401) throw new Error("O OpenCode recusou a chave."); if (u.r.status === 403) throw new Error("Esta chave não tem uma assinatura Go ativa. Sem ela, os modelos grátis do OpenCode só funcionam no próprio OpenCode."); if (!u.r.ok) throw new Error(`O OpenCode respondeu ${u.r.status}: ${said(u.t).slice(0, 160)}`);
     const m = await info("/models"); if (!m.r.ok) throw new Error(`O OpenCode respondeu ${m.r.status}.`); const j = JSON.parse(m.t), ids = (Array.isArray(j) ? j : j.data || j.models || []).map((x) => x.id || x);
-    const pick = ["glm-5.3", "glm-5.3-flash", "kimi-k3.2-flash", "hy4-flash"].filter((x) => ids.includes(x)).slice(0, 3); if (!pick.length) throw new Error("Não achei no OpenCode Go um modelo que o Venom conheça."); return pick;
+    const pick = ["glm-5.3", "glm-5.3-flash", "kimi-k3.2-flash", "hy4-flash"].filter((x) => ids.includes(x)); if (!pick.length) throw new Error("Não achei no OpenCode Go um modelo que o Venom conheça."); return pick;
   }
   const get = async (p, o) => { const r = await fetch(URLS[id] + p, { ...o, headers: head(key), signal: AbortSignal.timeout(45000) }), t = await r.text(); return { r, t }; };
   if (id === "zai") {
@@ -44,7 +46,7 @@ async function check(id, key) {
   const k = await get("/key"); if (!k.r.ok) throw new Error(k.r.status === 401 || k.r.status === 403 ? "O OpenRouter recusou a chave." : `O OpenRouter respondeu ${k.r.status}: ${said(k.t).slice(0, 160)}`);
   const m = await get("/models"); if (!m.r.ok) throw new Error(`O OpenRouter respondeu ${m.r.status}.`);
   const rank = (n) => { const i = [/particle/, /nemotron-3-ultra/, /glm/, /qwen.*coder|devstral|codestral/, /gemma-4-31b/, /nemotron/].findIndex((re) => re.test(n)); return i < 0 ? 9 : i; };
-  const ids = JSON.parse(m.t).data.filter((x) => /:free$/.test(x.id) && !/^~/.test(x.id) && x.supported_parameters?.includes("tools") && x.context_length >= 100000 && !/lfm|toolcall|nano|guard|omni/.test(x.id)).map((x) => x.id).sort((a, b) => rank(a) - rank(b)).slice(0, 3);
+  const ids = JSON.parse(m.t).data.filter((x) => /:free$/.test(x.id) && !/^~/.test(x.id) && x.supported_parameters?.includes("tools") && x.context_length >= 100000 && !/lfm|toolcall|nano|guard|omni/.test(x.id)).map((x) => x.id).sort((a, b) => rank(a) - rank(b)).slice(0, 6);
   if (!ids.length) throw new Error("O OpenRouter não tem agora um modelo grátis que sirva para o agente."); return ids;
 }
 const schema = (s) => (Array.isArray(s) ? s.map(schema) : s && typeof s === "object" ? Object.fromEntries(Object.entries(s).map(([k, v]) => [k, k === "type" && typeof v === "string" ? v.toLowerCase() : schema(v)])) : s);
@@ -105,4 +107,4 @@ async function toGemini(res, beat, notes) {
   const cached = usage?.prompt_tokens_details?.cached_tokens || usage?.prompt_cache_hit_tokens || 0, p = usage?.prompt_tokens || 0, o = usage?.completion_tokens || 0;
   return { candidates: [{ content: { role: "model", parts }, finishReason: why === "length" ? "MAX_TOKENS" : "STOP", index: 0 }], usageMetadata: { cachedContentTokenCount: cached, promptTokenCount: p, candidatesTokenCount: o, totalTokenCount: p + o } };
 }
-module.exports = { paid, setCustom, LIST, URLS, setUrl, split, label, check, toOpenAI, toGemini, parseArgs, head, said };
+module.exports = { arrange, paid, setCustom, LIST, URLS, setUrl, split, label, check, toOpenAI, toGemini, parseArgs, head, said };

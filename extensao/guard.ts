@@ -454,7 +454,7 @@ export default function (pi: any) {
 		}
 		if (tool === "bash" || tool === "powershell") {
 			const raw = String(input.command ?? ""); let cmd = raw;
-			if (R && R.blocked(raw, BLOCK)) return block("o usuário bloqueou este comando nas Configurações");
+			{ const no = R?.blocked(raw, BLOCK); if (no) return { block: true, reason: `Venom bloqueou: o usuário proibiu "${no}" nas Configurações. Nada deste comando rodou. Se havia outros comandos juntos, rode os outros separados. Não tente contornar a proibição.` }; }
 			for (const [re, why] of BANNED) if (re.test(cmd)) return block(why);
 			// O modelo às vezes faz a própria cópia antes de testar. A do Venom já é feita, e sem .env: tira essa parte e avalia só o resto.
 			if (MODE === "agent" && process.env.VENOM_COPY === "1" && tool === "bash") cmd = ownCopy(cmd);
@@ -485,7 +485,7 @@ export default function (pi: any) {
 			if (input.action !== "start") return block("ação desconhecida");
 			const cmd = String(input.command ?? "").trim();
 			if (!cmd) return { block: true, reason: "Falta o comando." };
-			if (R && R.blocked(cmd, BLOCK)) return block("o usuário bloqueou este comando nas Configurações");
+			{ const no = R?.blocked(cmd, BLOCK); if (no) return block(`o usuário proibiu "${no}" nas Configurações`); }
 			for (const [re, why] of BANNED) if (re.test(cmd)) return block(why);
 			if (writesCode(cmd)) return block("não grave arquivos pelo terminal");
 			return ask("command", { command: cmd, live: true });
