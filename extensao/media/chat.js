@@ -67,15 +67,15 @@ $("at").onclick = () => { input.focus(); const p = input.selectionStart, sp = p 
 let saying = "", micAt = 0, micTick; const quiet = (b) => { delete b.dataset.on; b.replaceChildren(icon("sound")); b.title = "Ouvir a resposta"; }, mic = $("mic"), micOn = () => mic.dataset.v === "on";
 function drawMic(v) { mic.dataset.v = v; clearInterval(micTick); mic.setAttribute("aria-pressed", v === "on"); mic.disabled = v === "work" || v === "wait"; const s = () => { const n = Math.floor((Date.now() - micAt) / 1000); mic.replaceChildren(el("span", "sq"), el("span", "", `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`)); }; if (v === "on") { micAt = Date.now(); s(); micTick = setInterval(s, 1000); } else mic.replaceChildren(icon("mic"), ...(v ? [el("span", "", v === "work" ? "Transcrevendo…" : "Ligando…")] : [])); mic.title = v === "on" ? "Parar e transcrever (Esc cancela)" : "Falar (Ctrl+Alt+Espaço)"; mic.setAttribute("aria-label", mic.title); }
 drawMic(""); mic.onclick = () => api.postMessage({ t: "voice" }); addEventListener("keydown", (e) => { if (e.key === "Escape" && micOn()) { e.preventDefault(); e.stopImmediatePropagation(); api.postMessage({ t: "voice", v: "cancel" }); } }, true);
-$("more").append(icon("add")); $("more").onclick = () => showMenu($("more"), [{ label: "Citar um arquivo", icon: "file", hint: "Ou digite @", run: () => setTimeout(() => $("at").click()) }, { label: "Anexar imagem", icon: "image", hint: "Ou cole com Ctrl+V", run: () => $("pic").click() }]);
+$("more").append(icon("add")); $("more").onclick = () => showMenu($("more"), [{ label: "Citar um arquivo", icon: "file", hint: "Ou digite @", run: () => setTimeout(() => $("at").click()) }, { label: "Usar uma skill", icon: "list", hint: "Ou comece com /", run: () => { input.value = "/" + input.value.replace(/^\//, ""); input.setSelectionRange(1, 1); size(); pick = 0; menu(); } }, { label: "Anexar imagem", icon: "image", hint: "Ou cole com Ctrl+V", run: () => $("pic").click() }]);
 // Menus de modo e de modelo.
 let openMenu = null;
 function closeMenu() { if (!openMenu) return; openMenu.remove(); openMenu.from.setAttribute("aria-expanded", "false"); openMenu = null; }
-function showMenu(from, items) {
+function showMenu(from, items, host) {
   if (openMenu?.from === from) return closeMenu(); closeMenu(); const m = el("div", "menu"); m.setAttribute("role", "menu"); m.from = from; from.setAttribute("aria-expanded", "true");
   for (const i of items) { if (!i) { m.append(el("hr")); continue; } const b = el("button"), t = el("span", "t"); b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", !!i.on); if (i.icon) b.append(icon(i.icon)); t.append(el("span", "", i.label)); if (i.hint) t.append(el("small", "", i.hint)); b.append(t); if (i.on) b.append(icon("check")); b.onclick = () => { closeMenu(); i.run(); input.focus(); }; m.append(b); }
   m.onkeydown = (e) => { const bs = [...m.querySelectorAll("button")], k = bs.indexOf(document.activeElement); if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); bs[(k + (e.key === "ArrowDown" ? 1 : bs.length - 1)) % bs.length].focus(); } else if (e.key === "Escape") { closeMenu(); from.focus(); } };
-  $("box").append(m); openMenu = m; (m.querySelector('[aria-checked="true"]') || m.querySelector("button")).focus();
+  if (host) m.classList.add("under"); (host || $("box")).append(m); openMenu = m; (m.querySelector('[aria-checked="true"]') || m.querySelector("button")).focus();
 }
 document.addEventListener("mousedown", (e) => { if (openMenu && !openMenu.contains(e.target) && !openMenu.from.contains(e.target)) closeMenu(); }); addEventListener("blur", closeMenu);
 const MODES = { agent: ["Agente", "agent", "Edita e testa sozinho"], review: ["Editar", "file", "Edita direto; comandos perguntam"], ask: ["Perguntar", "hand", "Pede aprovação para cada alteração"], readOnly: ["Só leitura", "eye", "Responde sem mudar nada"], autoEdit: ["Editar sem revisão", "file", ""] };
@@ -87,14 +87,17 @@ go.onclick = (e) => send(e); input.oninput = () => { size(); pick = 0; menu(); }
 // Menu do @: lista os arquivos do projeto enquanto você digita.
 let files = null, pick = 0, shown = [];
 const pop = $("box").insertBefore(el("div", "pop"), $("box").firstChild); pop.hidden = true; pop.setAttribute("role", "listbox");
-const at = () => /(?:^|\s)@([\w./-]*)$/.exec(input.value.slice(0, input.selectionStart));
+const at = () => /(?:^|\s)@([\w./-]*)$/.exec(input.value.slice(0, input.selectionStart)), slash = () => /^\/([\p{L}\d_-]*)$/u.exec(input.value.slice(0, input.selectionStart));
+let skillList = null;
+function row(b, i) { b.setAttribute("role", "option"); b.onmousedown = (e) => { e.preventDefault(); choose(i); }; pop.append(b); }
 function menu() {
+  const k = slash(); if (k) { if (!skillList) { skillList = []; api.postMessage({ t: "skills" }); return; } const q = k[1].toLowerCase(); shown = skillList.filter((x) => x.name.toLowerCase().startsWith(q)).slice(0, 10); pick = Math.min(pick, Math.max(0, shown.length - 1)); pop.textContent = ""; shown.forEach((x, i) => { const b = el("button", i === pick ? "on" : ""); b.append(el("span", "", "/" + x.name), el("small", "", x.about)); row(b, i); }); pop.hidden = !shown.length; return; } skillList = null;
   const m = at(); if (!m) { pop.hidden = true; files = null; return; } if (!files) { files = []; api.postMessage({ t: "files" }); return; }
   const q = m[1].toLowerCase(), score = (f) => { const l = f.toLowerCase(), b = l.split("/").pop(); return b.startsWith(q) ? 0 : b.includes(q) ? 1 : l.includes(q) ? 2 : 9; };
   shown = files.map((f) => [score(f), f]).filter((x) => x[0] < 9).sort((a, b) => a[0] - b[0] || a[1].length - b[1].length).slice(0, 8).map((x) => x[1]); pick = Math.min(pick, Math.max(0, shown.length - 1));
   pop.textContent = ""; shown.forEach((f, i) => { const b = el("button", i === pick ? "on" : "", ""); const cutAt = f.lastIndexOf("/") + 1; b.append(icon("file"), el("span", "", f.slice(cutAt)), el("small", "", f.slice(0, cutAt))); b.setAttribute("role", "option"); b.onmousedown = (e) => { e.preventDefault(); choose(i); }; pop.append(b); }); pop.hidden = !shown.length;
 }
-function choose(i) { const p = input.selectionStart, m = at(); if (!m || !shown[i]) return; input.setRangeText(shown[i] + " ", p - m[1].length, p, "end"); pop.hidden = true; files = null; pick = 0; input.focus(); }
+function choose(i) { const k = slash(); if (k && shown[i]?.name) { input.setRangeText("/" + shown[i].name + " ", 0, input.selectionStart, "end"); pop.hidden = true; skillList = null; pick = 0; size(); return input.focus(); } const p = input.selectionStart, m = at(); if (!m || !shown[i]) return; input.setRangeText(shown[i] + " ", p - m[1].length, p, "end"); pop.hidden = true; files = null; pick = 0; input.focus(); }
 input.onblur = () => (pop.hidden = true);
 input.onkeydown = (e) => { if (!pop.hidden && shown.length) { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); pick = (pick + (e.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length; return menu(); } if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); return choose(pick); } if (e.key === "Escape") { pop.hidden = true; return; } } if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && busy) { e.preventDefault(); return send(null, true); } if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } else if (e.key === "Escape" && busy) api.postMessage({ t: "stop" }); };
 // Um passo do agente: uma linha discreta que abre para mostrar a saída.
@@ -191,7 +194,7 @@ const on = {
     c.append(a); add(c); log.scrollTop = log.scrollHeight;
   },
   test: (m) => { const d = step("test " + (m.ok ? "good" : "bad"), !m.ok ? "Testes falharam" : /--check|php -l|\blint\b|tsc/.test(m.cmd) ? "Sintaxe conferida" : "Testes passaram", m.cmd); d.firstChild.prepend(icon(m.ok ? "check" : "x")); d.append(el("pre", "out", m.out || "(sem saída)")); d.open = !m.ok; add(d); },
-  files: (m) => { files = m.v; menu(); },
+  files: (m) => { files = m.v; menu(); }, skills: (m) => { skillList = m.v; menu(); },
   changed: (m) => { pending.push(m); review(); },
   undone: (m) => { if (m.error) return void add(el("div", "note bad", m.error)); pending = pending.filter((x) => x.id !== m.id); review(); add(el("div", "note", "Alteração desfeita.")); },
   note: (m) => add(el("div", "note" + (m.bad ? " bad" : ""), m.v)),

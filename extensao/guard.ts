@@ -9,6 +9,10 @@ import { createEditToolDefinition } from "@earendil-works/pi-coding-agent";
 const START_MODE = process.env.VENOM_MODE || "ask";
 let MODE = START_MODE; // no modo plano vira somente leitura até o plano ser aprovado
 let PLANNING = false;
+// Regras suas: o que fica escondido e os comandos bloqueados. Se o arquivo de regras não abrir, a ação é bloqueada.
+let R: any; { const f = process.env.VENOM_REGRAS; if (f) try { R = createRequire(f)(f); } catch { const no = () => { throw new Error("As regras do Venom não abriram."); }; R = { hides: no, skips: no, blocked: no, ignored: no }; } }
+let BLOCK: string[] = []; try { BLOCK = JSON.parse(process.env.VENOM_BLOCK || "[]"); } catch {}
+const hidden = (root: string, p: string): boolean => (R ? R.hides(real(root), p) : false);
 const fold = (s: string) => (process.platform === "win32" ? s.toLowerCase() : s);
 
 // Caminho real, mesmo que o arquivo ainda não exista (resolve links nas pastas acima).
@@ -129,7 +133,7 @@ export function copyProject(root: string): string | undefined {
 	const walk = (a: string, b: string): boolean => {
 		for (const e of fs.readdirSync(a, { withFileTypes: true })) {
 			const from = path.join(a, e.name), dest = path.join(b, e.name);
-			if (e.name === ".git" || e.isSymbolicLink() || secret(from)) continue;
+			if (e.name === ".git" || e.isSymbolicLink() || secret(from) || hidden(root, from)) continue;
 			if (e.isDirectory()) { if (/^(?:node_modules|vendor|\.venv|venv)$/.test(e.name)) { try { fs.symlinkSync(from, dest, "junction"); } catch {} continue; } if (/^(?:\.next|\.nuxt|\.svelte-kit|\.turbo|\.cache|\.output|target|coverage|__pycache__|\.pytest_cache|\.gradle)$/.test(e.name)) continue; fs.mkdirSync(dest); if (!walk(from, dest)) return false; continue; }
 			if (!e.isFile()) continue;
 			bytes += fs.statSync(from).size;
@@ -156,7 +160,7 @@ export function readOnly(command: string, root: string): string | undefined {
 		if (name.glob) return;
 		const flags = a.filter((x) => x.t.startsWith("-")).map((x) => x.t), rest = a.filter((x) => !x.t.startsWith("-"));
 		const bad = (re: RegExp) => flags.some((f) => re.test(f));
-		const ok = (x: Tok) => !x.glob && x.t !== "" && inside(root, resolve(cwd, x.t)) && !secret(resolve(cwd, x.t));
+		const ok = (x: Tok) => !x.glob && x.t !== "" && inside(root, resolve(cwd, x.t)) && !secret(resolve(cwd, x.t)) && !hidden(root, resolve(cwd, x.t));
 		let extra = "";
 		switch (name.t) {
 			case "cd": if (p.piped || flags.length || rest.length !== 1 || !ok(rest[0])) return; cwd = resolve(cwd, rest[0].t); break;
@@ -172,14 +176,14 @@ export function readOnly(command: string, root: string): string | undefined {
 				if (bad(/^-[a-zA-Z]*[eABCm]$|^--regexp$/)) return; // opções que consomem o próximo argumento
 				const files = rest.slice(1), rec = bad(/^-[a-zA-Z]*r|^--recursive$/);
 				if (!rest.length || !files.every(ok) || (!files.length && !p.piped && !rec)) return;
-				if (rec) extra = ` ${HIDE}`;
+				if (rec) { const s = R ? R.skips(root) : { grep: "" }; if (!s) return; extra = ` ${HIDE}${s.grep}`; }
 				break;
 			}
 			case "find": if (a.some((x) => x.glob || /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls|L|follow|files0-from)$/.test(x.t))) return; { const i = a.findIndex((x) => x.t.startsWith("-")); if (!a.slice(0, i < 0 ? a.length : i).every(ok)) return; } break;
 			case "git": {
 				const sub = a[0]?.t, fl = a.slice(1);
 				if (!sub || fl.some((x) => !x.t.startsWith("-") || x.glob || /^--(output|ext-diff|textconv|no-index|patch)|^-(o|p|u|c|C|S|G|O)/.test(x.t))) return;
-				if (sub === "diff") extra = " -- . ':(exclude)*.env*' ':(exclude)*.pem' ':(exclude)*.key'";
+				if (sub === "diff") { const s = R ? R.skips(root) : { git: "" }; if (!s) return; extra = " -- . ':(exclude)*.env*' ':(exclude)*.pem' ':(exclude)*.key'" + s.git; }
 				else if (sub !== "status" && sub !== "log" && !(sub === "branch" && fl.every((x) => /^(-a|-v|-vv|-r|--list|--show-current)$/.test(x.t)))) return;
 				if (sub === "log" && !fl.some((x) => /^-(n?\d+|-max-count=\d+)$/.test(x.t))) extra = " -30";
 				break;
@@ -358,6 +362,13 @@ export default function (pi: any) {
 		execute: viaHost("search"),
 	});
 	pi.registerTool({
+		name: "skill", label: "skill",
+		description: "Read the step-by-step instructions of a skill listed in the system prompt, before doing a task it covers.",
+		promptSnippet: "Read the instructions of a skill",
+		parameters: { type: "object", properties: { name: str("Skill name") }, required: ["name"] },
+		execute: viaHost("skill"),
+	});
+	pi.registerTool({
 		name: "submit_plan", label: "submit_plan",
 		description: "Deliver the final plan for the user to review. Only in plan mode. Use one separate item in steps for each file or change. Read the confirmation it returns: if a step is missing, call it again with all steps; otherwise stop.",
 		parameters: { type: "object", properties: { title: str("Short title, in Portuguese"), summary: str("What will be done and why, in 1 to 3 sentences, in Portuguese"), steps: list({ type: "object", properties: { text: str("What changes in this step, concrete, in Portuguese"), files: { type: "array", items: { type: "string" }, description: "Files it creates or changes" } }, required: ["text"] }, "Steps in order", 12), check: str("How the result will be verified, in Portuguese"), risks: str("What can go wrong or was assumed, in Portuguese; empty if nothing") }, required: ["title", "summary", "steps"] },
@@ -412,12 +423,14 @@ export default function (pi: any) {
 		if (tool === "read" || tool === "write" || tool === "edit") {
 			const file = resolve(ctx.cwd, input.path);
 			if (secret(file)) return block("arquivo com segredos");
+			if (hidden(ctx.cwd, file)) return block("o .venomignore do projeto esconde este arquivo");
 			const isIn = inside(ctx.cwd, file);
 			if (tool === "read") return isIn ? undefined : ask("read", { path: file });
 			if (PLANNING) return { block: true, reason: "MODO PLANO: não altere arquivos ainda. Entregue o plano com submit_plan." };
 			if (MODE === "readOnly") return block("modo somente leitura");
 			if (!isIn) return block("o arquivo fica fora do projeto");
 			if (/(^|[\\/])\.git([\\/]|$)/.test(path.relative(real(ctx.cwd), file))) return block("pasta .git");
+			if (/(^|[\\/])(\.venomignore|\.venom[\\/]hooks\.json)$/i.test(file)) return block("este arquivo define os limites do agente, e só o usuário muda");
 			// Testa antes de gravar e antes de incomodar o usuário. Se quebrar um arquivo que estava bom, volta para o modelo.
 			let old = "";
 			try { old = fs.readFileSync(file, "utf8"); } catch {}
@@ -441,6 +454,7 @@ export default function (pi: any) {
 		}
 		if (tool === "bash" || tool === "powershell") {
 			const raw = String(input.command ?? ""); let cmd = raw;
+			if (R && R.blocked(raw, BLOCK)) return block("o usuário bloqueou este comando nas Configurações");
 			for (const [re, why] of BANNED) if (re.test(cmd)) return block(why);
 			// O modelo às vezes faz a própria cópia antes de testar. A do Venom já é feita, e sem .env: tira essa parte e avalia só o resto.
 			if (MODE === "agent" && process.env.VENOM_COPY === "1" && tool === "bash") cmd = ownCopy(cmd);
@@ -456,7 +470,7 @@ export default function (pi: any) {
 			}
 			return ask("command", { command: raw });
 		}
-		if (tool === "ask_user" || tool === "explore" || tool === "search" || tool === "plan_step") return undefined;
+		if (tool === "ask_user" || tool === "explore" || tool === "search" || tool === "skill" || tool === "plan_step") return undefined;
 		if (tool === "submit_plan") return PLANNING ? undefined : { block: true, reason: "Só use submit_plan no modo plano. Faça a tarefa." };
 		if (tool === "page") {
 			const acts = (input.steps ?? []).filter((s: any) => s.do !== "wait"); if (!acts.length || pageOk) return undefined;
@@ -471,6 +485,7 @@ export default function (pi: any) {
 			if (input.action !== "start") return block("ação desconhecida");
 			const cmd = String(input.command ?? "").trim();
 			if (!cmd) return { block: true, reason: "Falta o comando." };
+			if (R && R.blocked(cmd, BLOCK)) return block("o usuário bloqueou este comando nas Configurações");
 			for (const [re, why] of BANNED) if (re.test(cmd)) return block(why);
 			if (writesCode(cmd)) return block("não grave arquivos pelo terminal");
 			return ask("command", { command: cmd, live: true });

@@ -1,14 +1,16 @@
 "use strict";
 // Lista e busca nos arquivos do projeto. Tudo local.
 const fs = require("node:fs"), path = require("node:path"), cp = require("node:child_process");
+const { ignored, hides } = require("./regras.js");
 const SKIP = new Set(["node_modules", "vendor", ".git", "storage", "dist", "build", ".next", ".nuxt", ".svelte-kit", ".turbo", ".output", "target", "venv", ".dart_tool", ".gradle", "Pods", ".idea", ".vscode", "coverage", "__pycache__", ".venv"]);
 const TEXT = /\.(php|js|mjs|cjs|ts|jsx|tsx|vue|svelte|py|rb|go|java|kt|cs|rs|sql|css|scss|html?|json|ya?ml|md|mdx|xml|sh|ps1|toml|twig|astro|c|h|cc|cpp|hpp|dart|swift|scala|lua|exs?|prisma|graphql|gql|less|cts|mts)$/i;
 const SECRET = /(^|[\\/])(\.env(?!\.(example|sample|dist)$)[^\\/]*|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|pfx|p12))$/i;
-async function walk(root, max = 5000) {
+async function walk(root, max = 5000, top = root) {
+  const hid = ignored(top), up = path.relative(top, root).replace(/\\/g, "/"), at = (r) => (up ? up + "/" + r : r); // o que está no .venomignore não aparece em lugar nenhum
   const out = [], q = [[root, 0]];
   while (q.length && out.length < max) {
     const [d, n] = q.shift(), list = await fs.promises.readdir(d, { withFileTypes: true }).catch(() => []);
-    for (const e of list.sort((a, b) => a.name.localeCompare(b.name))) { const f = path.join(d, e.name), rel = path.relative(root, f).replace(/\\/g, "/"); if (e.isDirectory()) { if (!SKIP.has(e.name) && n < 12) q.push([f, n + 1]); } else if (e.isFile() && !SECRET.test(rel)) out.push(rel); if (out.length >= max) break; }
+    for (const e of list.sort((a, b) => a.name.localeCompare(b.name))) { const f = path.join(d, e.name), rel = path.relative(root, f).replace(/\\/g, "/"); if (e.isDirectory()) { if (!SKIP.has(e.name) && n < 12 && !hid.test(at(rel) + "/")) q.push([f, n + 1]); } else if (e.isFile() && !SECRET.test(rel) && !hid.test(at(rel))) out.push(rel); if (out.length >= max) break; }
   }
   return out;
 }
@@ -68,4 +70,4 @@ function rules(root) {
   const out = [read(path.join(root, ".cursorrules"))], d = path.join(root, ".cursor", "rules"); let l = []; try { l = fs.readdirSync(d).filter((f) => /\.mdc?$/.test(f)).sort(); } catch {}
   for (const f of l) { const t = read(path.join(d, f)), m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(t); if (!m || /alwaysApply:\s*true/.test(m[1])) out.push(m ? t.slice(m[0].length).trim() : t); } return out.filter(Boolean).join("\n\n").slice(0, 8000);
 }
-module.exports = { TEXT, rules, walk, Index, suggestTest, risky, runTest, SECRET, words };
+module.exports = { hides, TEXT, rules, walk, Index, suggestTest, risky, runTest, SECRET, words };

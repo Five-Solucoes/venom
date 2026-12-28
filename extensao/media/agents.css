@@ -30,3 +30,6 @@ body.agents { --bg: var(--vscode-editor-background); display: grid; grid-templat
 #newver:not(:empty) { padding: 0 2px 6px; } #newver button { width: 100%; padding: 5px 8px; }
 #right .cbox h2 { padding: 0; margin: 0; color: var(--vscode-foreground); } #cform .clist small:empty { display: block; }
 @media (max-width: 1050px) { .agents.peek #right { display: flex; position: fixed; top: 40px; right: 0; bottom: 0; width: min(420px, 92vw); z-index: 6; padding: 12px; background: var(--vscode-sideBar-background) !important; border-left: 1px solid var(--line); box-shadow: -8px 0 24px #0006; } }
+
+#findbar { position: relative; display: flex; align-items: center; gap: 2px; margin: 0 2px 4px 0; } #findbar #find { flex: 1; min-width: 0; margin: 2px; } #filter { padding: 5px; display: grid; color: var(--mut); border-radius: 6px; } #filter:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); } #filter.lit { color: var(--add); }
+.when { color: var(--mut); font-size: .9em; padding: 10px 8px 3px; } .agents .chat.flatrow { padding-left: 8px; } .agents .chat.flatrow small { max-width: 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .agents .chat.cut { color: var(--add); padding-left: 8px; }

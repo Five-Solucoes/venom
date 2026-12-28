@@ -1,6 +1,6 @@
 "use strict";
 // Sugestão enquanto você digita. Vem da nuvem liberada no projeto; sem ela, do modelo do PC. Tab aceita.
-const vscode = require("vscode"), { SECRET } = require("./project.js");
+const vscode = require("vscode"), { SECRET, hides } = require("./project.js");
 // Corta o que o modelo repetiu do texto que já vem depois do cursor.
 function trim(text, after) {
   let t = text.replace(/\r/g, "").replace(/\s+$/, ""); if (!t.trim()) return ""; const rest = after.split("\n")[0].trim(), next = after.split("\n").slice(1).find((l) => l.trim())?.trim();
@@ -15,7 +15,7 @@ class Complete {
   // Carrega o modelo na placa de vídeo sem prazo curto. Enquanto carrega, não sugere nada.
   warm() { return (this.load ??= this.h.ollama("/api/generate", { model: this.h.cfg().get("autocomplete.model"), keep_alive: "30m", options: { num_ctx: 1536 } }, AbortSignal.timeout(90000)).then(() => { this.hot = Date.now(); }, (e) => { this.fail = Date.now() + 60000; this.h.log("autocompletar: modelo não carregou"); }).finally(() => { this.load = null; })); }
   async provideInlineCompletionItems(doc, pos, c, token) {
-    const { cfg, ollama } = this.h, mode = cfg().get("autocomplete.mode"), auto = c.triggerKind === vscode.InlineCompletionTriggerKind.Automatic; if (mode === "off" || (auto && mode !== "auto") || SECRET.test(doc.fileName)) return;
+    const { cfg, ollama } = this.h, mode = cfg().get("autocomplete.mode"), auto = c.triggerKind === vscode.InlineCompletionTriggerKind.Automatic; if (mode === "off" || (auto && mode !== "auto") || SECRET.test(doc.fileName) || hides(vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath, doc.fileName)) return;
     // Com a lista do editor aberta, a sugestão precisa continuar o item escolhido nela.
     const pick = c.selectedCompletionInfo, all = doc.getText(), at = doc.offsetAt(pos), before = pick ? all.slice(0, doc.offsetAt(pick.range.start)) + pick.text : all.slice(0, at), after = all.slice(at), line = doc.lineAt(pos).text, rest = line.slice(pos.character), give = (t) => [new vscode.InlineCompletionItem((pick?.text || "") + t, pick ? pick.range : new vscode.Range(pos, pos))];
     // Continua digitando o que já estava sugerido: mostra o resto na hora, sem chamar o modelo.
