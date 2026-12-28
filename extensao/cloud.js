@@ -25,8 +25,8 @@ function scrub(body, values) {
 function explain(status, text) {
   let m = text; try { const j = JSON.parse(text); m = (Array.isArray(j) ? j[0] : j).error.message; } catch {}
   if (status === 429) return "O limite grátis do Gemini acabou por agora. Espere um pouco ou use o modelo local. O limite por dia volta de madrugada.";
-  if (status === 401 || status === 403 || /api key/i.test(m)) return "O Google recusou a chave. Crie outra no AI Studio e conecte de novo em \"Conexões e modelos\".";
-  if (status === 404) return "Esse modelo do Gemini não existe ou não está liberado para a sua chave. Conecte de novo em \"Conexões e modelos\".";
+  if (status === 401 || status === 403 || /api key/i.test(m)) return "O Google recusou a chave. Crie outra no AI Studio e conecte de novo em \"Configurações\".";
+  if (status === 404) return "Esse modelo do Gemini não existe ou não está liberado para a sua chave. Conecte de novo em \"Configurações\".";
   return `Gemini respondeu ${status}: ${String(m).slice(0, 200)}`;
 }
 const wait = (ms, sig) => new Promise((ok) => { const t = setTimeout(ok, ms); sig?.addEventListener("abort", () => { clearTimeout(t); ok(); }); });
@@ -49,7 +49,7 @@ class Bridge {
     const u = new URL(q.url, "http://x"), base = `/${this.secret}/v1beta/models/`, see = u.pathname.startsWith(base + "venom-visao:"), quick = see || u.pathname.startsWith(base + "venom-rapido:"), pre = base + (see ? "venom-visao:" : quick ? "venom-rapido:" : this.model() + ":"); // venom-rapido: modelos leves para os exploradores
     if (q.method !== "POST" || !u.pathname.startsWith(pre) || !["generateContent", "streamGenerateContent"].includes(u.pathname.slice(pre.length))) return fail(404, "Rota não permitida.");
     if (!this.allowed()) return fail(400, "O envio para o Gemini não foi autorizado nesta tarefa.");
-    const key = await this.key(); if (!key && !(await this.extra()).length) return fail(400, "Nenhuma nuvem conectada. Abra Conexões e modelos.");
+    const key = await this.key(); if (!key && !(await this.extra()).length) return fail(400, "Nenhuma nuvem conectada. Abra Configurações.");
     const parts = []; for await (const c of q) parts.push(c);
     let raw = Buffer.concat(parts).toString("utf8"); const pics = []; if (see) raw = raw.replace(/"data":"([A-Za-z0-9+/=]{200,})"/g, (_, d) => `"data":"#foto${pics.push(d) - 1}#"`); // a limpeza de segredos não pode mexer nos bytes da imagem
     const clean = scrub(raw, envValues(this.root())), n = clean.n, body = clean.body.replace(/#foto(\d+)#/g, (x, i) => pics[i] ?? x);
@@ -130,4 +130,4 @@ function order(first, names) {
   const rest = names.filter((n) => n !== first && /flash/.test(n) && !/-\d{3,}$|-\d\d-\d{2,}/.test(n) && (v(n) >= 2.5 || /latest/.test(n))).sort((a, b) => lite(a) - lite(b) || /preview/.test(a) - /preview/.test(b) || v(b) - v(a));
   const full = rest.filter((n) => !lite(n)), small = rest.filter(lite); return [first, ...full.slice(0, 3), ...small.slice(0, 2)];
 }
-module.exports = { Bridge, models, scrub, envValues, explain, setHost, order };
+module.exports = { host: () => HOST, Bridge, models, scrub, envValues, explain, setHost, order };

@@ -20,14 +20,21 @@ class Hub {
   say(m) { this.panel?.webview.postMessage(m); }
   send(c, m) { return c.run(() => c.on(m)).catch((e) => c.post({ t: "fail", v: e.message })); }
   async show() {
-    await this.ctx.globalState.update("telaAgentes", true); if (this.panel) return this.panel.reveal();
+    await this.ctx.globalState.update("telaAgentes", true); const tidy = () => { for (const c of ["workbench.action.closeSidebar", "workbench.action.closePanel", "workbench.action.closeAuxiliaryBar"]) vscode.commands.executeCommand(c).then(undefined, () => {}); }; if (this.panel) { this.panel.reveal(); return tidy(); }
     const p = (this.panel = vscode.window.createWebviewPanel("venom.agentes", "Agentes", vscode.ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true })); p.iconPath = vscode.Uri.joinPath(this.ctx.extensionUri, "media", "icon.png");
-    const own = p.webview; p.onDidDispose(() => { this.active?.detach(own); this.active = null; this.panel = null; if (!this.leaving) this.ctx.globalState.update("telaAgentes", false); });
+    const own = p.webview; p.onDidDispose(() => { this.active?.detach(own); this.active = null; this.panel = null; this.seen?.(false); }); p.onDidChangeViewState(() => this.seen?.(p.active));
     p.webview.onDidReceiveMessage((m) => this.on(m).catch((e) => (this.active ? this.active.post({ t: "fail", v: e.message }) : vscode.window.showErrorMessage("Venom: " + e.message))));
-    this.main.page(p.webview, true); for (const c of ["workbench.action.closeSidebar", "workbench.action.closePanel", "workbench.action.closeAuxiliaryBar"]) vscode.commands.executeCommand(c).then(undefined, () => {});
+    this.main.page(p.webview, true); tidy(); this.seen?.(true);
+    // Aba fixada, sempre a primeira: Ctrl+F4 e o clique do meio não fecham.
+    vscode.commands.executeCommand("workbench.action.pinEditor").then(undefined, () => {});
   }
-  // Volta ao editor comum, na conversa que estava aberta.
-  async leave() { await this.ctx.globalState.update("telaAgentes", false); this.panel?.dispose(); await vscode.commands.executeCommand("workbench.view.explorer"); await vscode.commands.executeCommand("venom.chat.focus"); }
+  // Vai para o editor sem fechar a tela de agentes: ela continua na primeira aba e os agentes seguem trabalhando.
+  async leave() {
+    await vscode.commands.executeCommand("workbench.view.explorer"); await vscode.commands.executeCommand("venom.chat.focus"); const g = vscode.window.tabGroups.all.flatMap((x) => x.tabs), last = (this.lastFile && g.find((t) => t.input?.uri?.toString() === this.lastFile)) || g.find((t) => t.input instanceof vscode.TabInputText);
+    if (last?.input?.uri) await vscode.window.showTextDocument(last.input.uri, { viewColumn: last.group.viewColumn, preview: false });
+  }
+  // O mesmo botão e o mesmo atalho vão e voltam.
+  async toggle() { return this.panel?.active ? this.leave() : this.show(); }
   projects() { const l = this.projects_(), out = []; for (const p of l) { out.push(p); for (const c of this.pj.copies(p.root)) out.push({ root: c.root, name: c.title, of: p.root }); } return out; }
   projects_() { const cur = this.main.root; return this.pj.list().filter((x) => fs.existsSync(x.root) && !this.pj.origin(x.root)).sort((a, b) => same(b.root, cur) - same(a.root, cur) || b.at - a.at).map((x) => ({ root: x.root, name: path.basename(x.root) || x.root })); }
   get pj() { return this.projectsApi; }

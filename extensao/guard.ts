@@ -351,6 +351,13 @@ export default function (pi: any) {
 		execute: viaHost("explore"),
 	});
 	pi.registerTool({
+		name: "search", label: "search",
+		description: "Search the project by meaning and by words. Describe what the code does, in Portuguese or English, e.g. 'onde calcula o frete'. Returns the best excerpts with file and line numbers. Use it first when you do not know where something is; use grep for an exact name.",
+		promptSnippet: "Search the project by meaning",
+		parameters: { type: "object", properties: { query: str("What the code you want does") }, required: ["query"] },
+		execute: viaHost("search"),
+	});
+	pi.registerTool({
 		name: "submit_plan", label: "submit_plan",
 		description: "Deliver the final plan for the user to review. Only in plan mode. Use one separate item in steps for each file or change. Read the confirmation it returns: if a step is missing, call it again with all steps; otherwise stop.",
 		parameters: { type: "object", properties: { title: str("Short title, in Portuguese"), summary: str("What will be done and why, in 1 to 3 sentences, in Portuguese"), steps: list({ type: "object", properties: { text: str("What changes in this step, concrete, in Portuguese"), files: { type: "array", items: { type: "string" }, description: "Files it creates or changes" } }, required: ["text"] }, "Steps in order", 12), check: str("How the result will be verified, in Portuguese"), risks: str("What can go wrong or was assumed, in Portuguese; empty if nothing") }, required: ["title", "summary", "steps"] },
@@ -371,7 +378,7 @@ export default function (pi: any) {
 		execute: viaHost("page"),
 	});
 	// Ferramentas de fora (MCP). O Venom entrega a lista pronta; quem executa é ele.
-	const outside = new Map<string, { title: string; tool: string; reads: boolean }>();
+	const outside = new Map<string, { title: string; tool: string; reads: boolean; server: string }>();
 	try {
 		for (const t of process.env.VENOM_MCP ? JSON.parse(fs.readFileSync(process.env.VENOM_MCP, "utf8")) : []) {
 			outside.set(t.tag, t);
@@ -449,7 +456,7 @@ export default function (pi: any) {
 			}
 			return ask("command", { command: raw });
 		}
-		if (tool === "ask_user" || tool === "explore" || tool === "plan_step") return undefined;
+		if (tool === "ask_user" || tool === "explore" || tool === "search" || tool === "plan_step") return undefined;
 		if (tool === "submit_plan") return PLANNING ? undefined : { block: true, reason: "Só use submit_plan no modo plano. Faça a tarefa." };
 		if (tool === "page") {
 			const acts = (input.steps ?? []).filter((s: any) => s.do !== "wait"); if (!acts.length || pageOk) return undefined;
@@ -471,7 +478,7 @@ export default function (pi: any) {
 		const ext = outside.get(tool);
 		if (ext) {
 			if ((PLANNING || MODE === "readOnly") && !ext.reads) return block("esta ferramenta pode alterar dados, e o modo atual é só de leitura");
-			return ask("mcp", { tool: ext.tool, title: ext.title, tag: tool, input });
+			return ask("mcp", { tool: ext.tool, title: ext.title, tag: tool, input, reads: ext.reads, server: ext.server });
 		}
 		return ask("tool", { tool, input });
 	});

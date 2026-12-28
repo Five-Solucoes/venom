@@ -48,7 +48,7 @@ class Login {
 class Mcp {
   constructor(ctx, changed) { this.ctx = ctx; this.changed = changed; this.defs = {}; this.vault = {}; this.live = new Map(); this.state = {}; this.loaded = this.load(); }
   // Tudo fica no cofre do sistema, porque as configurações costumam trazer chaves.
-  async load() { try { const j = JSON.parse((await this.ctx.secrets.get("venom.mcp")) || "{}"); this.defs = j.defs || {}; this.vault = j.vault || {}; } catch {} for (const [id, d] of Object.entries(this.defs)) if (d.on) this.start(id).catch(() => {}); }
+  async load() { try { const j = JSON.parse((await this.ctx.secrets.get("venom.mcp")) || "{}"); this.defs = j.defs || {}; this.vault = j.vault || {}; } catch {} setTimeout(() => { for (const [id, d] of Object.entries(this.defs)) if (d.on && !this.live.has(id)) this.start(id).catch(() => {}); }, 2500).unref?.(); } // depois que a tela abriu
   keep() { return (this.saving = (this.saving || Promise.resolve()).then(() => this.ctx.secrets.store("venom.mcp", JSON.stringify({ defs: this.defs, vault: this.vault }))).catch(() => {})); }
   view() { return { list: Object.entries(this.defs).map(([id, d]) => ({ id, name: d.name, where: d.url ? new URL(d.url).host : [d.command, ...d.args].join(" ").slice(0, 90), on: !!d.on, ...(this.state[id] || {}), tools: (this.live.get(id)?.tools || []).map((t) => t.name) })), ready: Object.entries(READY).filter(([id]) => !this.defs[id]).map(([id, r]) => ({ id, name: r.name, about: r.about, to: r.to, local: !!r.command })) }; }
   set(id, x) { this.state[id] = x; this.changed(); }
