@@ -21,6 +21,10 @@ Ninguém grava direto na `main`. Todo pull request passa pelos testes automátic
 
 Na pasta `extensao`, rode `npx @vscode/vsce package --no-dependencies --skip-license`. No Venom, Ctrl+Shift+A, "Instalar do VSIX".
 
+## Prova do agente
+
+F1, "Rodar a prova do agente": 10 projetos pequenos, resolvidos pelo agente e conferidos por um teste que ele não vê. Rode antes e depois de mexer no agente. As tarefas ficam em `extensao/provas.json`.
+
 ## Como um bug anda
 
 `triagem` → `confirmado` com uma prioridade → pull request → versão nova. Se faltar algo, ele recebe `falta informação` e fecha sozinho depois de 28 dias sem resposta.
