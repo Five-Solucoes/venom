@@ -4,6 +4,9 @@
 - Agente Pi (licença MIT)
 - Node.js e pacote de idioma português do VS Code (licença MIT)
 - Whisper: whisper.cpp, de Georgi Gerganov, e whisper.node, da BRICKS (licença MIT)
+- ONNX Runtime, da Microsoft (licença MIT), com as bibliotecas do Visual C++
+- Tokenizers, da Hugging Face (licença Apache 2.0)
+- O modelo de busca multilingual-e5-small (licença MIT) é baixado só se você ligar
 - Biblioteca oficial do Model Context Protocol (licença MIT)
 - O pedido do Tab segue o formato da biblioteca sweep-autocomplete, da Sweep AI (licença Apache 2.0)
 

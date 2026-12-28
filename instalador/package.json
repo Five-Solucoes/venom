@@ -1,1 +1,1 @@
-{ "name": "venom-instalador", "private": true, "type": "module", "dependencies": { "resedit": "2.0.3" } }
+{"name": "venom-instalador", "private": true, "type": "module", "dependencies": {"resedit": "2.0.3", "esbuild": "0.28.2"}}

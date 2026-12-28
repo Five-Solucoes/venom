@@ -24,6 +24,12 @@ fi
 if [ ! -f node/package/bin/node.exe ]; then T=$(npm pack --silent "node-win-x64@$NODE_V"); tar xzf "$T" -C node; rm "$T"; fi
 (cd motor && npm ci --omit=dev --os=win32 --cpu=x64 --ignore-scripts --no-audit --no-fund)
 (cd voz && npm ci --force --omit=optional --ignore-scripts --no-audit --no-fund)
+(cd busca && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts --no-audit --no-fund)
+if [ ! -f busca/vc/msvcp140.dll ]; then   # bibliotecas do Visual C++, assinadas pela Microsoft
+  baixar https://files.pythonhosted.org/packages/c2/6e/7ba5696e9d8c1bcb01352f06e441497c308e84f75aba598400646ab31ca7/msvc_runtime-14.51.36231-cp313-cp313-win_amd64.whl vc.zip
+  echo "f3c3ac4f733a774f6ae209567e533bfde6f72dc1c10977733bfe09ce01e5b624  vc.zip" | sha256sum -c -
+  unzip -qjo vc.zip '*/data/msvcp140.dll' '*/data/msvcp140_1.dll' '*/data/msvcp140_atomic_wait.dll' '*/Scripts/vcruntime140.dll' '*/Scripts/vcruntime140_1.dll' -d busca/vc; rm vc.zip
+fi
 npm ci --no-audit --no-fund
 
 node montar.mjs base app ../extensao
