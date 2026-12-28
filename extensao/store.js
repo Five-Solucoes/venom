@@ -5,10 +5,20 @@ const KEEP = new Set(["user", "steer", "delta", "thinking", "thought", "tool", "
 const read = (f, d) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return d; } };
 // Grava em arquivo temporário e troca: se o editor fechar no meio, a conversa antiga continua inteira.
 const write = (f, v) => { const t = f + ".tmp"; fs.writeFileSync(t, JSON.stringify(v)); fs.renameSync(t, f); };
+// Tira acentos sem mudar o tamanho do texto, para o trecho achado cair no lugar certo.
+const flat = (s) => String(s).replace(/[\u00c0-\u017f]/g, (c) => c.normalize("NFD")[0]).toLowerCase(), seen = new Map();
 class Store {
   constructor(base, root) { this.dir = path.join(base, "conversas", crypto.createHash("sha256").update(process.platform === "win32" ? root.toLowerCase() : root).digest("hex").slice(0, 16)); this.root = root; this.cur = null; }
   file(id, kind = "json") { if (!/^[a-z0-9]+$/.test(id)) throw new Error("Conversa inválida."); return path.join(this.dir, `${id}.${kind}`); }
   list() { return read(path.join(this.dir, "lista.json"), []).filter((x) => fs.existsSync(this.file(x.id))).sort((a, b) => b.at - a.at); }
+  // Procura dentro das conversas, sem diferenciar acento nem maiúscula. Devolve um trecho de cada uma.
+  async grep(q, max = 20, live = () => true) {
+    const want = flat(q).trim(), out = []; if (want.length < 3) return out;
+    for (const c of this.list()) {
+      if (out.length >= max || !live()) break; const f = this.file(c.id); let k; try { const st = await fs.promises.stat(f), key = st.mtimeMs + ":" + st.size, old = seen.get(f); if (old?.key === key) k = old; else { const j = JSON.parse(await fs.promises.readFile(f, "utf8")); k = { key, v: (j.events || []).filter((e) => (e.t === "user" || e.t === "steer" || e.t === "delta") && typeof e.v === "string").map((e) => ({ me: e.t !== "delta", v: e.v.replace(/\s+/g, " ").slice(0, 60000) })) }; seen.delete(f); seen.set(f, k); while (seen.size > 300) seen.delete(seen.keys().next().value); } } catch { continue; }
+      for (const e of k.v) { const i = flat(e.v).indexOf(want); if (i < 0) continue; const a = Math.max(0, i - 30), b = i + want.length + 60; out.push({ id: c.id, title: c.title, at: c.at, me: e.me, text: (a ? "…" : "") + e.v.slice(a, b).trim() + (b < e.v.length ? "…" : "") }); break; }
+    } return out;
+  }
   begin(text) { fs.mkdirSync(this.dir, { recursive: true }); const id = Date.now().toString(36) + crypto.randomBytes(3).toString("hex"); this.cur = { id, title: text.replace(/\s+/g, " ").trim().slice(0, 80), at: Date.now(), events: [], session: null }; this.points = []; return this.cur; }
   // Junta os pedacinhos de texto em um evento só, para o arquivo não crescer à toa.
   add(m) {

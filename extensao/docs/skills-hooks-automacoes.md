@@ -28,7 +28,7 @@ O agente também usa uma skill por conta própria quando a descrição combina c
 
 Comandos que rodam sozinhos depois do agente. Eles ficam em `.venom/hooks.json`:
 
-- **Depois de editar:** roda antes dos testes. `{arquivo}` vira cada arquivo alterado, por exemplo `npx prettier --write {arquivo}`.
+- **Depois de editar:** roda antes dos testes. `{arquivo}` vira cada arquivo alterado, por exemplo `npx prettier --write {arquivo}`. Para rodar só em alguns tipos, use `{arquivo:js,ts}`.
 - **Ao terminar:** roda quando a tarefa acaba com alterações.
 
 Um hook que veio com o projeto só roda depois que você liberar. Se o comando mudar, o Venom pede de novo. O agente não consegue alterar esse arquivo.

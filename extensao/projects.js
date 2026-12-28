@@ -70,11 +70,26 @@ class Projects {
     const W = vscode.window, i = await this.bringInfo(e.root); if (!i.list.length) return void W.showInformationMessage("Esta cópia não tem nada novo para trazer.");
     const a = await W.showInformationMessage(`Trazer "${i.title}" para ${i.to}?`, { modal: true, detail: `${i.list.slice(0, 10).map((x) => "• " + x).join("\n")}\n\nSe houver conflito, nada muda e eu aviso.` }, "Trazer"); if (!a) return; await this.bringGo(e.root); W.showInformationMessage(`"${i.title}" já está no projeto.`);
   }
+  // Situação de cada cópia: o que ainda não foi salvo ou trazido. Só as que não guardam nada seu contam como prontas.
+  async survey(busy = []) {
+    const out = []; for (const c of this.all()) {
+      const x = { root: c.root, title: c.title, project: path.basename(c.of), at: 0, files: 0, left: 0, busy: busy.some((b) => same(b, c.root)), here: same(this.root(), c.root), gone: !fs.existsSync(c.root), orphan: !fs.existsSync(c.of) }; if (!x.gone) try { x.at = fs.statSync(c.root).birthtimeMs || fs.statSync(c.root).mtimeMs; } catch {}
+      if (!x.gone && !x.orphan) try { const g = await this.git.changes(c.root); if (!g) throw 0; x.files = g.files.length; x.left = (await this.git.run(c.of, ["rev-list", "--count", `HEAD..${c.branch}`])).trim() * 1; } catch { x.odd = true; }
+      x.done = !x.gone && !x.orphan && !x.odd && !x.files && !x.left && !x.busy && !x.here; out.push(x);
+    } return out;
+  }
+  async clean(busy) {
+    const W = vscode.window, l = await this.survey(busy), done = l.filter((x) => x.done), gone = l.filter((x) => x.gone); if (gone.length) { this.keep(this.all().filter((c) => !gone.some((x) => same(x.root, c.root)))); this.refresh(); } if (!done.length) return 0;
+    const a = await W.showWarningMessage(done.length === 1 ? "Remover 1 cópia?" : `Remover ${done.length} cópias?`, { modal: true, detail: `${done.slice(0, 12).map((x) => `• ${x.title} (${x.project})`).join("\n")}${done.length > 12 ? `\ne mais ${done.length - 12}` : ""}\n\nNenhuma tem alteração sem commit, e tudo já está no projeto. As pastas são apagadas; as conversas continuam.` }, "Remover"); if (!a) return 0;
+    const bad = []; let k = 0; for (const x of done) { const c = this.origin(x.root), now = (await this.survey(busy)).find((y) => same(y.root, x.root)); if (!c || !now?.done) continue; try { await this.wipe(c, true); k++; } catch (e) { bad.push(`${x.title}: ${e.message}`); } }
+    if (bad.length) throw new Error(`Não removi ${bad.slice(0, 3).join("; ")}. Feche janelas e terminais abertos nela e tente de novo.`); return k;
+  }
+  async wipe(c, merged) { await this.git.run(c.of, ["worktree", "remove", c.root], "", 120000); if (merged) await this.git.run(c.of, ["branch", "-d", c.branch]).catch(() => {}); this.keep(this.all().filter((x) => !same(x.root, c.root))); this.save(this.list().filter((x) => !same(x.root, c.root))); this.refresh(); }
   async drop(e) {
     const W = vscode.window, c = this.origin(e.root); if (!c) return; if (same(this.root(), c.root)) throw new Error("Você está nesta cópia. Remova pela janela do projeto original.");
     const g = await this.git.changes(c.root), left = (await this.git.run(c.of, ["log", "--format=%s", `HEAD..${c.branch}`]).catch(() => "")).trim().split("\n").filter(Boolean); if (g?.files.length) throw new Error("A cópia tem alterações sem commit. Faça o commit ou desfaça antes de remover.");
     const a = await W.showWarningMessage(`Remover a cópia "${c.title}"?`, { modal: true, detail: `Apaga a pasta ${c.root}. Feche a janela dela antes.\n\n${left.length ? `${n(left.length, "commit ainda não foi trazido", "commits ainda não foram trazidos")}. A branch ${c.branch} fica guardada no Git.` : "Tudo já está no projeto."}` }, "Remover"); if (!a) return;
-    await this.git.run(c.of, ["worktree", "remove", c.root], "", 120000); if (!left.length) await this.git.run(c.of, ["branch", "-d", c.branch]).catch(() => {}); this.keep(this.all().filter((x) => !same(x.root, c.root))); this.save(this.list().filter((x) => !same(x.root, c.root))); this.refresh();
+    await this.wipe(c, !left.length);
   }
   // Mensagem do commit. Com a nuvem já liberada para este projeto, usa o modelo rápido dela; senão, o local, e o código não sai do computador.
   async suggest(top, files) {

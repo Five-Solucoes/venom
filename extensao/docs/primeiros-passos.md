@@ -7,6 +7,10 @@
 
 O Ollama não é obrigatório. Se você tiver, os modelos do PC ficam como reserva.
 
+## Escolher os modelos
+
+Em Configurações > IA e modelos, marque os modelos que o Venom pode usar em cada provedor. O primeiro é o principal, e os outros entram se ele falhar.
+
 ## Quanto custa
 
 O Venom não cobra nada. Os provedores marcados como **Pago por uso** cobram na sua conta deles e só são usados se você clicar em Usar como principal.

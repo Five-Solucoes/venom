@@ -4,7 +4,7 @@
 - **Ctrl+K** muda o trecho selecionado. Você vê o antes e o depois e aceita ou recusa.
 - **Ctrl+L** abre o chat com o arquivo atual.
 - **Busca por significado:** o agente acha o código pelo que ele faz. O modelo tem 135 MB e roda no seu PC. Para usar você mesmo, aperte F1 e escolha "Venom: Buscar por significado".
-- **Voz:** `Ctrl+Alt+Espaço` começa e termina a gravação. A transcrição é feita no seu PC.
+- **Voz:** `Ctrl+Alt+Espaço` começa e termina a gravação. A transcrição é feita no seu PC. Escolha e teste o microfone em Configurações > Voz.
 - **Commit:** o Venom sugere a mensagem e avisa se um arquivo parece ter senha.
 
 ## Claude Code
