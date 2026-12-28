@@ -68,4 +68,4 @@ function rules(root) {
   const out = [read(path.join(root, ".cursorrules"))], d = path.join(root, ".cursor", "rules"); let l = []; try { l = fs.readdirSync(d).filter((f) => /\.mdc?$/.test(f)).sort(); } catch {}
   for (const f of l) { const t = read(path.join(d, f)), m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(t); if (!m || /alwaysApply:\s*true/.test(m[1])) out.push(m ? t.slice(m[0].length).trim() : t); } return out.filter(Boolean).join("\n\n").slice(0, 8000);
 }
-module.exports = { rules, walk, Index, suggestTest, risky, runTest, SECRET, words };
+module.exports = { TEXT, rules, walk, Index, suggestTest, risky, runTest, SECRET, words };

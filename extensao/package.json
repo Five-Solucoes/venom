@@ -2,7 +2,7 @@
   "name": "venom",
   "displayName": "Venom",
   "description": "Agente de programação local na lateral do editor, com aprovação antes de alterar arquivos ou rodar comandos.",
-  "version": "0.22.1",
+  "version": "0.23.0",
   "publisher": "five",
   "private": true,
   "license": "UNLICENSED",
@@ -16,7 +16,7 @@
   "icon": "media/icon.png",
   "main": "./extension.js",
   "activationEvents": [
-    "onStartupFinished"
+    "*"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -196,13 +196,13 @@
       },
       {
         "command": "venom.agents",
-        "title": "Tela de agentes",
+        "title": "Agentes ou editor",
         "category": "Venom",
         "icon": "$(comment-discussion)"
       },
       {
         "command": "venom.config",
-        "title": "Conexões e modelos",
+        "title": "Configurações",
         "category": "Venom",
         "icon": "$(settings-gear)"
       },
@@ -239,6 +239,16 @@
       {
         "command": "venom.voice",
         "title": "Falar pelo microfone",
+        "category": "Venom"
+      },
+      {
+        "command": "venom.search",
+        "title": "Buscar por significado",
+        "category": "Venom"
+      },
+      {
+        "command": "venom.exam",
+        "title": "Rodar a prova do agente",
         "category": "Venom"
       }
     ],
@@ -374,6 +384,13 @@
         {
           "command": "venom.copy.drop",
           "when": "false"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "venom.agents",
+          "when": "!venom.naTela",
+          "group": "navigation@-100"
         }
       ]
     },
@@ -892,7 +909,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Modelo que prevê a próxima edição. Escolhido em Conexões e modelos. Vazio: desligado."
+          "description": "Modelo que prevê a próxima edição. Escolhido em Configurações. Vazio: desligado."
         },
         "venom.voice.model": {
           "type": "string",
@@ -903,6 +920,36 @@
           "default": "small",
           "scope": "machine",
           "description": "Tamanho do Whisper usado para transcrever a voz."
+        },
+        "venom.autocomplete.source": {
+          "type": "string",
+          "enum": [
+            "nuvem",
+            "pc"
+          ],
+          "default": "nuvem",
+          "scope": "machine",
+          "enumDescriptions": [
+            "Usa a nuvem liberada no projeto e, sem ela, o modelo do PC",
+            "Usa só o modelo do PC"
+          ],
+          "description": "De onde vem a sugestão do Tab."
+        },
+        "venom.search": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "Buscar no projeto por significado, com o modelo que roda no PC."
+        },
+        "venom.voice.reader": {
+          "type": "string",
+          "enum": [
+            "windows",
+            "gemini"
+          ],
+          "default": "windows",
+          "scope": "machine",
+          "description": "Voz que lê as respostas. A do Gemini envia o texto da resposta ao Google."
         }
       }
     },
@@ -913,6 +960,7 @@
       }
     ],
     "configurationDefaults": {
+      "workbench.editor.preventPinnedEditorClose": "keyboardAndMouse",
       "editor.linkedEditing": true,
       "emmet.triggerExpansionOnTab": false,
       "emmet.includeLanguages": {

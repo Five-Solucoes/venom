@@ -1,7 +1,7 @@
 "use strict";
-// Prevê a sua próxima edição, no PC. Usa os modelos abertos Sweep Next Edit pelo Ollama.
-// O formato dos pedidos segue a biblioteca sweep-autocomplete, da Sweep AI (Apache 2.0). Veja instalador/licencas.txt.
-const path = require("node:path"), { SECRET } = require("./project.js");
+// Prevê a sua próxima edição. Usa a nuvem que você conectou e liberou no projeto; sem ela, os modelos abertos Sweep Next Edit pelo Ollama.
+// O formato dos pedidos ao modelo do PC segue a biblioteca sweep-autocomplete, da Sweep AI (Apache 2.0). Veja instalador/licencas.txt.
+const path = require("node:path"), { SECRET } = require("./project.js"), fast = require("./fast.js");
 const MODELS = { small: "hf.co/sweepai/sweep-next-edit-0.5B:Q8_0", big: "hf.co/sweepai/sweep-next-edit-1.5B:Q8_0" };
 const STOP = ["<|endoftext|>", "<|file_sep|>", "</s>"], split = (t) => t.replace(/\r\n?/g, "\n").split("\n"), same = (a, b) => a.join("\n") === b.join("\n");
 
@@ -39,6 +39,12 @@ function ask(model, d, file, line, ch, all) {
     : `${T}${file}\n${head}\n${all.map((h) => `${T}${h.file}:${h.at + 1}:${h.at + Math.max(1, h.old.length)}\noriginal:\n${h.ctxOld}\nupdated:\n${h.ctxNow}`).join("\n")}\n${T}original/${file}:${n0}:${n1}\n${prev}\n${T}current/${file}:${n0}:${n1}\n${mark.join("\n")}\n${T}updated/${file}:${n0}:${n1}\n`;
   return /<\|(endoftext|fim_|im_)/.test(win.join("")) ? null : { text, win, s };
 }
+// Pedido para a nuvem: o arquivo em volta, as mudanças recentes e um trecho com linhas numeradas.
+function askFar(d, file, line, ch, all) {
+  const l = d.text, s = Math.max(0, line - 12), win = l.slice(s, line + 21); if (win.some((x) => x.length > 600)) return null; const mark = win.map((x, i) => `${s + i + 1}|${s + i === line ? x.slice(0, ch) + "<|cursor|>" + x.slice(ch) : x}`), up = l.slice(Math.max(0, s - 60), s).map((x) => x.slice(0, 200)).join("\n"), dn = l.slice(line + 21, line + 51).map((x) => x.slice(0, 200)).join("\n");
+  const diff = all.map((h) => `${h.file}, linha ${h.at + 1}\n${h.old.map((x) => "- " + x).join("\n")}${h.old.length ? "\n" : ""}${h.now.map((x) => "+ " + x).join("\n")}`.slice(0, 1500)).join("\n\n");
+  return { text: `Arquivo: ${file}\n\n${up ? `Antes do trecho:\n${up}\n\n` : ""}${dn ? `Depois do trecho:\n${dn}\n\n` : ""}Mudanças recentes:\n${diff || "(nenhuma)"}\n\nTrecho:\n${mark.join("\n")}`, win, s };
+}
 // Transforma a resposta em uma edição só, a mais perto do cursor. Na dúvida, não sugere nada.
 function read(answer, q, line, ch, live) {
   let t = answer.replace(/<\|cursor\|>/g, "").replace(/\r/g, "").replace(/^\n(?=[\s\S])/, "").split("<|")[0].replace(/ ?No newline at end of file\s*$/, "").replace(/\s+$/, ""); if (!t.trim()) return null;
@@ -68,18 +74,30 @@ class Next {
   changed(e) { const c = e.contentChanges.at(-1); if (c && this.ok(e.document)) this.hist.change(String(e.document.uri), this.name(e.document), e.document.getText(), c.range.start.line); }
   get model() { return this.h.cfg().get("autocomplete.next") || ""; }
   on() { return !!this.model && Date.now() > this.fail; }
+  // De onde vem a sugestão agora: a nuvem primeiro, o PC só quando não houver outra.
+  async from(doc) { try { if (Date.now() > (this.farFail || 0) && (await this.h.far?.(doc))) return "far"; } catch {} return this.on() ? "near" : ""; }
   async run(q, signal) {
     const t0 = Date.now(), r = await this.h.ollama("/api/generate", { model: this.model, prompt: q.text, raw: true, stream: false, keep_alive: "30m", options: { temperature: 0, num_ctx: 6144, num_predict: Math.min(700, 80 + Math.ceil(q.win.join("\n").length / 2)), stop: STOP } }, signal);
     this.ready = true; this.h.log(`tab ${((Date.now() - t0) / 1000).toFixed(2)} s, leu ${r.prompt_eval_count ?? 0} em ${Math.round((r.prompt_eval_duration || 0) / 1e6)} ms, escreveu ${r.eval_count ?? 0} em ${Math.round((r.eval_duration || 0) / 1e6)} ms`); return r.done_reason === "length" ? "" : r.response || "";
   }
-  async suggest(doc, pos, signal) {
-    const uri = String(doc.uri), file = this.name(doc), d = this.hist.see(uri, doc.getText()); if (!same(d.text, split(doc.getText()))) this.hist.change(uri, file, doc.getText(), pos.line); const { live, all } = this.hist.recent(uri, file); if (!all.length) return null;
-    const one = async (line, ch) => { const q = ask(this.model, d, file, line, ch, all); return q && read(await this.run(q, signal), q, line, ch, live); };
-    const here = await one(pos.line, pos.character); if (here || signal.aborted) return here; const far = elsewhere(d, live, pos.line, 5); if (far < 0) return null; const r = await one(far, d.text[far].length); return r?.ghost ? null : r;
+  async suggest(doc, pos, signal, far) {
+    const uri = String(doc.uri), file = this.name(doc), d = this.hist.see(uri, doc.getText()); if (!same(d.text, split(doc.getText()))) this.hist.change(uri, file, doc.getText(), pos.line); const { live, all } = this.hist.recent(uri, file); if (!all.length && !far) return null;
+    const away = async (line, ch) => { const q = askFar(d, file, line, ch, all); if (!q) return null; const all2 = fast.parseAll(await this.h.fast.ask(q.text, signal)), t = fast.applyAll(all2, q.win, q.s); if (t === null) return null; const r = read(t, q, line, ch, live); this.keep(uri, d.text, q, t, r); return r; };
+    { const r = far && this.next(uri, d.text, pos.line); if (r) return r; }
+    const one = far ? away : async (line, ch) => { const q = ask(this.model, d, file, line, ch, all); return q && read(await this.run(q, signal), q, line, ch, live); };
+    const here = await one(pos.line, pos.character); if (here || signal.aborted) return here; const there = elsewhere(d, live, pos.line, far ? 20 : 5); if (there < 0) return null; const r = await one(there, d.text[there].length); return r?.ghost ? null : r;
+  }
+  // As outras trocas que vieram na mesma resposta ficam guardadas: o próximo Tab sai na hora. Só valem as que não mudam o número de linhas.
+  keep(uri, now, q, t, first) {
+    this.plan = null; const b = t.split("\n"); if (!first?.edit || b.length !== q.win.length) return; const l = hunks(q.win, b).filter((h) => h.old.length === h.now.length).map((h) => ({ line: q.s + h.at, old: h.old, now: h.now })); if (l.length > 1) this.plan = { uri, size: now.length, l, at: Date.now() };
+  }
+  next(uri, text, line) {
+    const p = this.plan; if (!p) return null; const is = (e, k) => e[k].every((x, i) => text[e.line + i] === x), left = p.l.filter((e) => is(e, "old")); if (p.uri !== uri || p.size !== text.length || Date.now() - p.at > 120000 || !left.length || left.length === p.l.length || p.l.some((e) => !is(e, "old") && !is(e, "now"))) { this.plan = null; return null; }
+    const e = left.sort((a, b) => (a.line >= line ? a.line - line : 1e6 + line - a.line) - (b.line >= line ? b.line - line : 1e6 + line - b.line))[0]; return { edit: true, line: e.line, end: e.line + e.old.length, text: e.now.join("\n") };
   }
   // Um pedido por vez. O mesmo texto e o mesmo lugar reaproveitam a conta que já está andando.
-  fly(doc, pos) {
-    const key = `${doc.uri}|${doc.version}|${pos.line}:${pos.character}`; if (this.fl?.key === key) return this.fl; this.fl?.ac.abort(); const ac = new AbortController(), k = setTimeout(() => ac.abort(), this.ready ? 8000 : 90000), f = (this.fl = { key, ac }); f.p = this.suggest(doc, pos, ac.signal).finally(() => clearTimeout(k)); f.p.catch(() => {}); return f;
+  fly(doc, pos, far) {
+    const key = `${doc.uri}|${doc.version}|${pos.line}:${pos.character}|${!!far}`; if (this.fl?.key === key) return this.fl; this.fl?.ac.abort(); const ac = new AbortController(), k = setTimeout(() => ac.abort(), far ? 12000 : this.ready ? 8000 : 90000), f = (this.fl = { key, ac }); f.p = this.suggest(doc, pos, ac.signal, far).finally(() => clearTimeout(k)); f.p.catch(() => {}); return f;
   }
   // No formato do editor. Edição fora do cursor aparece como prévia, e o Tab leva até ela.
   item(doc, r) {
@@ -88,4 +106,4 @@ class Next {
     const i = new InlineCompletionItem(text, range); i.isInlineEdit = true; i.showInlineEditMenu = false; return i;
   }
 }
-module.exports = { Next, History, MODELS, ask, read, elsewhere, hunks, block };
+module.exports = { askFar, Next, History, MODELS, ask, read, elsewhere, hunks, block };

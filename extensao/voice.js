@@ -1,7 +1,7 @@
 "use strict";
 // Voz: grava o microfone pelo Windows, transcreve com o Whisper no PC e lê respostas em voz alta.
 const vscode = require("vscode"), cp = require("node:child_process"), fs = require("node:fs"), os = require("node:os"), path = require("node:path"), crypto = require("node:crypto");
-const HOST = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
+const cloud = require("./cloud.js"), HOST = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
 const MODELS = { small: { name: "Normal", file: "ggml-small-q5_1.bin", size: 190085487, hash: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb" }, turbo: { name: "Mais precisa", file: "ggml-large-v3-turbo-q5_0.bin", size: 574041195, hash: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2" } };
 const PS = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"], quote = (s) => `'${String(s).replace(/'/g, "''")}'`;
 const REC = (file) => `$ErrorActionPreference='Stop';$m=Add-Type -PassThru -Namespace V -Name M -MemberDefinition '[DllImport("winmm.dll",CharSet=CharSet.Unicode)] public static extern int mciSendString(string c,System.Text.StringBuilder r,int l,System.IntPtr h);';function S($c){$e=$m::mciSendString($c,$null,0,[IntPtr]::Zero);if($e){[Console]::Out.WriteLine("erro $e");exit 1}};S 'open new type waveaudio alias v';S 'set v time format ms bitspersample 16 channels 1 samplespersec 16000 bytespersec 32000 alignment 2';S 'record v';[Console]::Out.WriteLine('gravando');[void][Console]::In.ReadLine();S 'stop v';S ('save v "'+${quote(file)}+'"');S 'close v';[Console]::Out.WriteLine('pronto')`;
@@ -10,6 +10,8 @@ const SAY = (file, rate, wav) => `Add-Type -AssemblyName System.Speech;$s=New-Ob
 function speakable(t) { return String(t).replace(/```[\s\S]*?(```|$)/g, " (trecho de código) ").replace(/`([^`\n]+)`/g, "$1").replace(/!?\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "").replace(/^\s*(?:[-*]|#{1,6}|>)\s+/gm, "").replace(/[*_~|]{1,3}/g, "").replace(/\p{Extended_Pictographic}\uFE0F?/gu, "").replace(/[ \t]+/g, " ").replace(/ *\n+ */g, "\n").trim().slice(0, 4000); }
 // Frases que o Whisper inventa quando só há ruído.
 const GHOST = /^\s*(\[.*\]|\(.*\)|♪.*|(legendas?|legendado|transcri[çc][ãa]o).{0,40}(amara|comunidade|por).*|obrigad[oa]( por assistir)?[.!]*|tchau[.!]*|e a[íi][.!?]*)\s*$/i;
+// Cabeçalho WAV para o som cru do Gemini.
+const wav = (d, hz) => { const h = Buffer.alloc(44); h.write("RIFF"); h.writeUInt32LE(36 + d.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(hz, 24); h.writeUInt32LE(hz * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(d.length, 40); return Buffer.concat([h, d]); };
 const tidy = (t) => { const s = String(t || "").replace(/\s+/g, " ").trim(); return GHOST.test(s) ? "" : s; };
 
 class Voice {
@@ -42,8 +44,20 @@ class Voice {
   }
   async hear(file, hint) { await this.warm(); const id = ++this.n, r = await new Promise((ok) => { this.wait.set(id, ok); this.w.p.stdin.write(JSON.stringify({ id, file, hint }) + "\n"); }); if (r.error) throw new Error(r.error); if (r.ms) this.log(`voz: ${r.s.toFixed(1)} s de fala em ${(r.ms / 1000).toFixed(1)} s`); return r; }
   hush() { const s = this.saying; this.saying = null; s?.kill(); }
-  // Lê em voz alta com a voz em português do Windows, sem internet.
+  // Voz do Gemini, só se você escolheu em Conexões. O plano grátis é limitado: se faltar cota, a do Windows assume.
+  async far(t, signal) {
+    const key = await this.gemini?.(); if (!key) throw new Error("O Gemini não está conectado."); let last; for (const m of ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview"]) {
+      const r = await fetch(`${cloud.host()}/v1beta/models/${m}:generateContent`, { method: "POST", signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]), headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify({ contents: [{ parts: [{ text: `Leia em português do Brasil, com voz natural e ritmo de conversa: ${cloud.scrub(t, []).body}` }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } } } }) }), j = await r.json().catch(() => ({}));
+      const d = j.candidates?.[0]?.content?.parts?.find((p) => p.inlineData)?.inlineData; if (r.ok && d) { const b = Buffer.from(d.data, "base64"); return b.toString("latin1", 0, 4) === "RIFF" ? b : wav(b, Number(/rate=(\d+)/.exec(d.mimeType)?.[1]) || 24000); } last = r.status; this.log(`voz: ${m} respondeu ${r.status}`); if (r.status === 401 || r.status === 403) break;
+    } throw new Error(last === 429 ? "a cota grátis da voz do Gemini acabou por agora" : `a voz do Gemini não respondeu (${last})`);
+  }
   async say(text, done) {
+    if (this.cfg().get("voice.reader") !== "gemini") return this.near(text, done); this.hush(); const t = speakable(text).slice(0, 1800); if (!t) return done?.(); const ac = new AbortController(), me = (this.saying = { kill: () => ac.abort() });
+    try { const t0 = Date.now(), b = await this.far(t, ac.signal); this.log(`voz: Gemini leu ${t.length} letras em ${((Date.now() - t0) / 1000).toFixed(1)} s`); if (this.saying !== me) return; const f = path.join(os.tmpdir(), `venom-${crypto.randomBytes(6).toString("hex")}.wav`); fs.writeFileSync(f, b); this.reader = "gemini"; const p = (this.saying = cp.spawn("powershell.exe", [...PS, `$p=New-Object System.Media.SoundPlayer ${quote(f)};$p.PlaySync()`], { windowsHide: true })); p.on("error", () => {}); p.on("close", () => { fs.rm(f, { force: true }, () => {}); if (this.saying === p) this.saying = null; done?.(); }); }
+    catch (e) { if (ac.signal.aborted) return done?.(); this.reader = "windows"; if (Date.now() - (this.told || 0) > 600000) { this.told = Date.now(); vscode.window.setStatusBarMessage(`Venom: ${e.message}. Lendo com a voz do Windows.`, 8000); } return this.near(text, done); }
+  }
+  // Lê em voz alta com a voz em português do Windows, sem internet.
+  async near(text, done) {
     this.hush(); const t = speakable(text); if (!t) return done?.(); if (process.platform !== "win32") throw new Error("A leitura em voz alta funciona só no Windows."); const f = path.join(os.tmpdir(), `venom-${crypto.randomBytes(6).toString("hex")}.txt`); fs.writeFileSync(f, t); let out = ""; const p = (this.saying = cp.spawn("powershell.exe", [...PS, SAY(f, 1)], { windowsHide: true })); p.stdout.on("data", (d) => (out += d)); p.on("error", () => {});
     p.on("close", () => { fs.rm(f, { force: true }, () => {}); if (this.saying === p) this.saying = null; done?.(); if (/semvoz/.test(out)) vscode.window.showWarningMessage("Venom: o Windows não tem uma voz em português do Brasil. Instale em Configurações > Hora e idioma > Fala."); });
   }
