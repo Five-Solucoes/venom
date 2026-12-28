@@ -12,6 +12,8 @@ O instalador ainda não tem assinatura digital, então o Windows mostra um aviso
 
 - **Agentes** que leem, editam e testam o projeto. Vários ao mesmo tempo, cada um na sua cópia. Você mantém ou desfaz.
 - **Agentes sempre à mão**: a tela deles fica fixa na primeira aba. `Ctrl+Alt+A` ou o botão no canto de baixo vai e volta do editor.
+- **Skills, hooks e automações**: tarefas prontas com `/nome`, comandos que rodam depois do agente e pedidos com hora marcada.
+- **Limites seus**: comandos liberados e bloqueados, e um `.venomignore` para o que o agente não pode ler.
 - **Tab que prevê a próxima edição:** mude um nome e vá aceitando as outras trocas só com Tab. Usa a nuvem mais rápida entre as que você conectou.
 - **Busca por significado:** o agente acha o código pelo que ele faz ("onde calcula o frete"), com um modelo que roda no seu PC.
 - **Voz:** fale com Ctrl+Alt+Espaço e ouça as respostas. O Whisper transcreve no seu PC, sem internet. A leitura usa a voz do Windows ou a do Gemini.
@@ -35,3 +37,5 @@ Achou um problema? [Abra um bug](https://github.com/Five-Solucoes/venom/issues/n
 ## Licença
 
 O código do Venom pertence à Five Soluções, com todos os direitos reservados. Você pode ler e propor mudanças; para usar em outro produto, peça antes. O programa é montado sobre o [VSCodium](https://github.com/VSCodium/vscodium) (MIT) e o agente Pi (MIT), que mantêm as próprias licenças.
+
+Veja a [documentação completa](extensao/docs/README.md).
