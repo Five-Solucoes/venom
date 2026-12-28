@@ -1,0 +1,35 @@
+{
+ "paginacao": {
+  "pagina.js": "// Devolve uma página da lista. A primeira página é 1.\nfunction pagina(lista, numero, tamanho) {\n  const paginas = Math.ceil(lista.length / tamanho);\n  const n = Math.max(1, Math.min(numero, paginas));\n  return { itens: lista.slice((n - 1) * tamanho, n * tamanho), pagina: n, paginas };\n}\nmodule.exports = { pagina };\n"
+ },
+ "renomear": {
+  "src/total.js": "function calcularTotal(itens) {\n  return itens.reduce((s, i) => s + i.preco * i.qtd, 0);\n}\nmodule.exports = { calcularTotal };\n",
+  "src/pedido.js": "const { calcularTotal } = require(\"./total\");\nclass Pedido {\n  constructor(itens) { this.itens = itens; }\n  get total() { return calcularTotal(this.itens); }\n}\nmodule.exports = { Pedido };\n",
+  "src/relatorio.js": "const total = require(\"./total\");\nconst linha = (p) => p.nome + \": \" + total.calcularTotal(p.itens).toFixed(2);\nmodule.exports = { linha };\n"
+ },
+ "cpf": {
+  "cpf.js": "function validarCpf(t){const d=String(t??\"\").replace(/\\D/g,\"\");if(d.length!==11||/^(\\d)\\1+$/.test(d))return false;const g=(n)=>{let s=0;for(let i=0;i<n;i++)s+=d[i]*(n+1-i);return((s*10)%11)%10};return g(9)==d[9]&&g(10)==d[10]}\nmodule.exports={validarCpf};\n"
+ },
+ "rota": {
+  "app.js": "const http = require(\"node:http\");\nfunction criar() {\n  const tarefas = new Map([[1, { id: 1, titulo: \"Primeira\" }], [2, { id: 2, titulo: \"Segunda\" }]]);\n  const enviar = (res, codigo, dados) => { res.writeHead(codigo, { \"content-type\": \"application/json\" }); res.end(dados === undefined ? \"\" : JSON.stringify(dados)); };\n  return http.createServer((req, res) => {\n    if (req.method === \"GET\" && req.url === \"/tarefas\") return enviar(res, 200, [...tarefas.values()]);\n    const um = /^\\/tarefas\\/(\\d+)$/.exec(req.url);\n    if (req.method === \"GET\" && um) { const t = tarefas.get(Number(um[1])); return t ? enviar(res, 200, t) : enviar(res, 404, { erro: \"Tarefa não encontrada\" }); }\n    if (req.method === \"DELETE\" && um) return tarefas.delete(Number(um[1])) ? enviar(res, 204) : enviar(res, 404, { erro: \"Tarefa não encontrada\" });\n    enviar(res, 404, { erro: \"Rota não encontrada\" });\n  });\n}\nmodule.exports = { criar };\n",
+  "teste.js": "const test = require(\"node:test\"), assert = require(\"node:assert/strict\"), { criar } = require(\"./app\");\nconst com = async (f) => { const s = criar(); await new Promise((ok) => s.listen(0, ok)); try { await f(\"http://127.0.0.1:\" + s.address().port); } finally { s.close(); s.closeAllConnections(); } };\ntest(\"lista as tarefas\", () => com(async (u) => { const r = await fetch(u + \"/tarefas\"); assert.equal(r.status, 200); assert.equal((await r.json()).length, 2); }));\ntest(\"apaga\", () => com(async (u) => { assert.equal((await fetch(u + \"/tarefas/1\", { method: \"DELETE\" })).status, 204); }));\n"
+ },
+ "achar": {
+  "src/carteira.js": "// Regras de quem compra sempre\nfunction faixa(gasto) {\n  if (gasto >= 1000) return 0.15;\n  if (gasto > 500) return 0.1;\n  return 0;\n}\n// Aplica o benefício sobre o valor da compra\nfunction aplicar(valor, gasto) {\n  return Math.round(valor * (1 - faixa(gasto)) * 100) / 100;\n}\nmodule.exports = { faixa, aplicar };\n"
+ },
+ "juntar": {
+  "formato.js": "const formatarPreco = (v) => \"R$ \" + v.toFixed(2).replace(\".\", \",\");\nmodule.exports = { formatarPreco };\n",
+  "produto.js": "const { formatarPreco } = require(\"./formato\");\nconst etiqueta = (p) => p.nome + \" por \" + formatarPreco(p.preco);\nmodule.exports = { etiqueta };\n",
+  "carrinho.js": "const { formatarPreco } = require(\"./formato\");\nconst resumo = (itens) => itens.length + \" itens, \" + formatarPreco(itens.reduce((s, i) => s + i.preco, 0));\nmodule.exports = { resumo };\n"
+ },
+ "data": {
+  "datas.js": "function ler(t){const m=/^(\\d{2})\\/(\\d{2})\\/(\\d{4})$/.exec(t);if(!m)throw new Error(\"Data inválida\");const d=new Date(Date.UTC(+m[3],m[2]-1,+m[1]));if(d.getUTCDate()!=m[1]||d.getUTCMonth()+1!=m[2])throw new Error(\"Data inválida\");return d}\nfunction diasEntre(a,b){return Math.round((ler(b)-ler(a))/86400000)}\nmodule.exports={diasEntre};\n"
+ },
+ "fila": {
+  "fila.js": "async function emFila(t,l){const r=[];let i=0;await Promise.all(Array.from({length:Math.min(l,t.length)},async()=>{while(i<t.length){const k=i++;r[k]=await t[k]()}}));return r}\nmodule.exports={emFila};\n"
+ },
+ "explicar": {},
+ "ordem": {
+  "saudacao.js": "module.exports={saudar:(n)=>n?\"Olá, \"+n+\"!\":\"Olá!\"};\n"
+ }
+}
