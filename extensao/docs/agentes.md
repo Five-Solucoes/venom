@@ -7,6 +7,7 @@ A tela de agentes é a primeira aba e fica fixa. O botão no canto de baixo, ou 
 - Até 4 agentes trabalham ao mesmo tempo, em projetos diferentes ou no mesmo.
 - O ponto ao lado da conversa mostra o estado: girando, está trabalhando; amarelo, espera você; verde, terminou e você ainda não viu.
 - O botão de filtro, ao lado da busca, mostra só as não lidas, as que trabalham, as que esperam você ou as arquivadas. Também agrupa por data.
+- A busca olha o título e, a partir de 3 letras, também o texto das conversas de todos os projetos.
 - Passe o mouse na conversa para renomear, arquivar ou apagar. Apagar manda para a lixeira.
 
 ## Modos
@@ -25,5 +26,7 @@ Aperte `Shift+Tab` na caixa de texto. O agente estuda o projeto, tira dúvidas e
 ## Cópia de trabalho
 
 Em **Trabalhar em uma cópia**, o agente mexe em uma cópia do projeto feita pelo Git. Se gostar, clique em Trazer para o projeto. A cópia parte do último commit.
+
+Para apagar as antigas, abra Configurações > Agente > Cópias de trabalho e clique em Limpar as prontas. O Venom só remove as que não têm alteração sem commit nem commit por trazer, e mostra a lista antes.
 
 [Voltar](README.md)
