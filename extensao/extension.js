@@ -28,10 +28,11 @@ const where = new AsyncLocalStorage();
 const opened = () => vscode.workspace.workspaceFolders?.find((f) => f.uri.scheme === "file")?.uri.fsPath;
 const folder = () => where.getStore()?.root ?? opened();
 const relOf = (f) => { const root = where.getStore()?.root; if (!root) return vscode.workspace.asRelativePath(f); const p = typeof f === "string" ? f : f.fsPath, x = path.relative(root, p); return x.startsWith("..") || path.isAbsolute(x) ? p : x.replace(/\\/g, "/"); };
+const regras = require("./regras.js"), skills = require("./skills.js"), { Automacoes } = require("./automacoes.js");
 const DOCS = new Map(); // textos de "antes" para as comparações
 // O que você liberou em um projeto (nuvem, comandos, teste) vale nele em qualquer janela do Venom.
 function scoped(ctx, root) {
-  if (!root) return ctx; const old = root === opened() ? ctx.workspaceState : null, k = (x) => `projeto:${crypto.createHash("sha256").update(process.platform === "win32" ? root.toLowerCase() : root).digest("hex").slice(0, 16)}:${x}`, shared = new Set(["cloudAlways", "commands", "testCommand", "mcpOk"]);
+  if (!root) return ctx; const old = root === opened() ? ctx.workspaceState : null, k = (x) => `projeto:${crypto.createHash("sha256").update(process.platform === "win32" ? root.toLowerCase() : root).digest("hex").slice(0, 16)}:${x}`, shared = new Set(["cloudAlways", "commands", "testCommand", "mcpOk", "hooksOk"]);
   if (old) for (const x of shared) if (old.get(x) !== undefined && ctx.globalState.get(k(x)) === undefined) ctx.globalState.update(k(x), old.get(x)); // liberações dadas antes desta versão
   let of; try { of = JSON.parse(fs.readFileSync(path.join(ctx.globalStorageUri.fsPath, "copias.json"), "utf8")).find((c) => c.root.toLowerCase() === root.toLowerCase())?.of; } catch {} const from = of && of !== root ? scoped(ctx, of).workspaceState : null; // a cópia é o mesmo código: vale o que foi liberado no original
   return Object.create(ctx, { workspaceState: { value: { get: (x) => (shared.has(x) ? ctx.globalState.get(k(x)) ?? old?.get(x) ?? from?.get(x) : old?.get(x)), update: async (x, v) => { if (shared.has(x)) { await ctx.globalState.update(k(x), v); if (old) await old.update(x, v); } else await old?.update(x, v); } } } });
@@ -179,11 +180,13 @@ class Agent {
     } } : {}), ...far } }, null, 2));
     fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ httpIdleTimeoutMs: 0, compaction: { reserveTokens: Math.min(4096, Math.floor(ctxTokens / 4)), keepRecentTokens: Math.floor(ctxTokens / 4) } }, null, 2));
     const { cli, node } = findPi(), out = mcp ? mcp.tools().slice(0, this.ids.cloud ? 40 : 10) : [], outFile = path.join(dir, "ferramentas.json"); this.mcpStamp = mcp?.stamp; fs.writeFileSync(outFile, JSON.stringify(out)); // o modelo local se perde com listas longas
+    const able = skills.list(cwd).filter((x) => x.from !== "pronta" && x.about).slice(0, 40);
     const args = [cli, "--mode", "rpc", "--offline", "--session-dir", path.join(this.ctx.globalStorageUri.fsPath, "sessoes"), "--no-approve", "-ne", "-e", path.join(this.ctx.extensionPath, "guard.ts"), "-ns", "-np",
-      "--tools", ["read,bash,edit,write,terminal,page,ask_user,explore,search,submit_plan,plan_step", ...out.map((t) => t.tag)].join(","), "--provider", from, "--model", main,
+      "--tools", ["read,bash,edit,write,terminal,page,ask_user,explore,search,submit_plan,plan_step", ...(able.length ? ["skill"] : []), ...out.map((t) => t.tag)].join(","), "--provider", from, "--model", main,
       "--append-system-prompt", (process.platform === "win32" ? "O computador é Windows, e a ferramenta bash usa o Git Bash: comandos Unix funcionam, comandos do cmd e do PowerShell não. " : "") + "Para ver um arquivo use a ferramenta read, não cat. Confira os nomes com ls antes de abrir; não invente nomes. Responda sempre em português do Brasil, de forma curta. Leia o arquivo antes de editar. Nunca diga que algo funciona sem ter testado. Se uma ação for recusada ou bloqueada, pare e avise."];
+    if (able.length) args.push("--append-system-prompt", `Skills disponíveis. Se uma servir para a tarefa, leia as instruções com a ferramenta skill antes de começar:\n${able.map((x) => `- ${x.name}: ${x.about}`).join("\n")}`);
     args.push("-nc"); const rules = project.rules(cwd); if (rules) args.push("--append-system-prompt", `Regras deste projeto, definidas pelo usuário. Siga em todas as tarefas:\n${rules}`); // -nc: o Venom entrega as regras, sem repetir
-    const env = { ...process.env, PI_CODING_AGENT_DIR: dir, PI_OFFLINE: "1", VENOM_MCP: outFile, VENOM_TS: path.join(vscode.env.appRoot || "", "extensions", "node_modules", "typescript", "lib", "typescript.js"), VENOM_MODE: c.get("approval"), VENOM_COPY: c.get("approval") === "agent" && !project.risky(folder()) ? "1" : "0" };
+    const env = { ...process.env, PI_CODING_AGENT_DIR: dir, PI_OFFLINE: "1", VENOM_MCP: outFile, VENOM_TS: path.join(vscode.env.appRoot || "", "extensions", "node_modules", "typescript", "lib", "typescript.js"), VENOM_REGRAS: path.join(this.ctx.extensionPath, "regras.js"), VENOM_BLOCK: JSON.stringify(cfg().get("commands.block") || []), VENOM_MODE: this.mode || c.get("approval"), VENOM_COPY: !this.mode && c.get("approval") === "agent" && !project.risky(folder()) ? "1" : "0" };
     delete env.ELECTRON_RUN_AS_NODE; delete env.NODE_OPTIONS;
     const p = cp.spawn(node, args, { cwd, env, windowsHide: true });
     this.proc = p; let buf = "", err = ""; const got = AsyncLocalStorage.bind((m) => this.onRecord(m));
@@ -255,7 +258,7 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
   onUi(m) {
     if (m.method === "input" && /^venom:/.test(m.title)) {
       let p = {}; try { p = JSON.parse(m.placeholder); } catch {}
-      const kind = m.title.slice(6), run = { mcp: () => mcp.call(String(p.tag), p.args), terminal: () => this.terms.run(p, folder()), page: () => this.page.run(p), before: () => { this.remember(p.path); return "ok"; }, ask: () => this.askUser(p), explore: () => this.explore(p), search: () => this.search(p.query), plan: async () => { this.planned = p; this.sent = (this.sent || 0) + 1; if (this.sent > 2) return "Plano entregue ao usuário. Pare aqui, sem escrever mais nada."; const l = p.steps || []; return `Recebi ${l.length} etapa(s):\n${l.map((x, i) => `${i + 1}. ${String(x.text || x).slice(0, 160)}${x.files?.length ? ` [${x.files.join(", ")}]` : ""}`).join("\n")}\nConfira com o resumo. Se faltou alguma mudança, chame submit_plan de novo com TODAS as etapas, cada uma em um item separado da lista. Se está completo, responda só "Plano pronto." e pare.`; }, step: async () => { this.post({ t: "planstep", n: Number(p.step), v: p.status === "done" ? "done" : "doing" }); return "ok"; } }[kind];
+      const kind = m.title.slice(6), run = { mcp: () => mcp.call(String(p.tag), p.args), terminal: () => this.terms.run(p, folder()), page: () => this.page.run(p), before: () => { this.remember(p.path); return "ok"; }, ask: () => this.askUser(p), explore: () => this.explore(p), search: () => this.search(p.query), skill: () => skills.find(folder(), p.name)?.body || "ERRO: esta skill não existe", plan: async () => { this.planned = p; this.sent = (this.sent || 0) + 1; if (this.sent > 2) return "Plano entregue ao usuário. Pare aqui, sem escrever mais nada."; const l = p.steps || []; return `Recebi ${l.length} etapa(s):\n${l.map((x, i) => `${i + 1}. ${String(x.text || x).slice(0, 160)}${x.files?.length ? ` [${x.files.join(", ")}]` : ""}`).join("\n")}\nConfira com o resumo. Se faltou alguma mudança, chame submit_plan de novo com TODAS as etapas, cada uma em um item separado da lista. Se está completo, responda só "Plano pronto." e pare.`; }, step: async () => { this.post({ t: "planstep", n: Number(p.step), v: p.status === "done" ? "done" : "doing" }); return "ok"; } }[kind];
       return void Promise.resolve(run ? run() : "ERRO: pedido desconhecido").catch((e) => "ERRO: " + e.message).then((value) => this.send({ type: "extension_ui_response", id: m.id, value }));
     }
     if (m.method !== "confirm") { if (["select", "input", "editor"].includes(m.method)) this.send({ type: "extension_ui_response", id: m.id, cancelled: true }); return; }
@@ -266,7 +269,7 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
       a.old = old; a.next = kind === "write" ? String(d.content ?? "") : applyEdits(old, d.edits);
     }
     // Comando que você liberou para este projeto, ou o próprio comando de teste: roda sem perguntar. Só vale o texto exato.
-    const known = kind === "command" && !a.http && atEnd() && [this.ctx.workspaceState.get("testCommand"), ...(this.ctx.workspaceState.get("commands") || [])].includes(String(a.command).trim());
+    const known = kind === "command" && !a.http && atEnd() && [this.ctx.workspaceState.get("testCommand"), ...(this.ctx.workspaceState.get("commands") || [])].includes(String(a.command).trim()) || (kind === "command" && !a.http && atEnd() && regras.allowed(a.command, cfg().get("commands.allow")));
     const free = kind === "mcp" && (this.ctx.workspaceState.get("mcpOk") || []).some((x) => x === a.tag || (a.reads === true && a.server && x === "leitura:" + a.server));
     if (known || free) return void this.send({ type: "extension_ui_response", id: m.id, confirmed: true });
     this.approvals.set(m.id, a);
@@ -341,7 +344,7 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
   report(text, miss) {
     const ch = this.changes();
     if (ch.length) { const id = "c" + ++this.n; (this.undo ??= new Map()).set(id, ch); this.post({ t: "changed", id, review: atEnd(), files: ch.map((x) => ({ file: x.file, name: relOf(x.file), add: x.d.add, del: x.d.del })) }); }
-    else if (!this.lastError && !/J[ÁA] FEITO/i.test(this.lastText) && /\b(cri\w+|troqu\w+|mud\w+|corrij\w+|adicion\w+|remov\w+|refa\w+|alter\w+|implement\w+)\b/.test(low(text)) && !/\b(nao|sem)\s+(alter|mud|mex|modific|edit|toc)\w+/.test(low(text)) && !/\bterminal\b/.test(low(text))) this.post({ t: "note", bad: true, v: "Nenhum arquivo foi alterado, mesmo que o texto diga o contrário." });
+    else if (!this.mode && cfg().get("approval") !== "readOnly" && !/^\s*\/(revisar|explicar)\b|\b(o que|quais|qual|diga|resum\w+|expli\w+|list\w+|mudou|mudaram|mudancas?)\b/.test(low(text)) && !this.lastError && !/J[ÁA] FEITO/i.test(this.lastText) && /\b(cri\w+|troqu\w+|mud\w+|corrij\w+|adicion\w+|remov\w+|refa\w+|alter\w+|implement\w+)\b/.test(low(text)) && !/\b(nao|sem)\s+(alter|mud|mex|modific|edit|toc)\w+/.test(low(text)) && !/\bterminal\b/.test(low(text))) this.post({ t: "note", bad: true, v: "Nenhum arquivo foi alterado, mesmo que o texto diga o contrário." });
     if (miss.length) this.post({ t: "note", bad: true, v: `Ainda parece faltar:\n${miss.map((x) => "• " + x).join("\n")}` });
   }
   // Faz a troca exata se houver um único arquivo JS citado, um único lugar possível e o resultado continuar válido.
@@ -365,6 +368,14 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
     return l.length > 3 && !/^\W*nenhuma\W*$/i.test(l) && src.split(/\r?\n/).some((x) => x.trim() === l) && !(old && src.includes(old));
   }
   // Roda o comando de teste que você escolheu e devolve o erro ao modelo, até 2 vezes.
+  // Hooks do projeto. Só rodam se você liberou aquele comando.
+  async hook(event) {
+    if (this.mode || cfg().get("approval") === "readOnly") return; const root = folder(), h = skills.hooks(root), cmd = h[event]; if (h.bad) return this.post({ t: "note", bad: true, v: h.bad }); if (!cmd) return;
+    if (!(this.ctx.workspaceState.get("hooksOk") || []).includes(skills.stamp(event, cmd))) return this.post({ t: "note", bad: true, v: `O hook "${cmd}" não rodou: falta você liberar em Configurações > Skills e hooks.` });
+    const files = this.changes().filter((x) => fs.existsSync(x.file)).map((x) => path.relative(root, x.file).replace(/\\/g, "/")), l = skills.lines(cmd, files); if (!l.length) return; this.post({ t: "status", v: `${skills.EVENTS[event]}: ${cmd}` }); const bad = [];
+    for (const c of l) { if (this.stopped) return; this.testing = new AbortController(); const r = await project.runTest(c, root, this.testing.signal, 60000); this.testing = null; if (!r.ok) bad.push(`${c}\n${r.out.slice(-600)}`); }
+    if (this.stopped) return; this.post(bad.length ? { t: "note", bad: true, v: `O hook falhou:\n${bad.slice(0, 3).join("\n")}` } : { t: "note", v: `Hook: ${cmd}` }); this.track?.(this.changes());
+  }
   async tests(text, out) {
     const cmd = this.ctx.workspaceState.get("testCommand"); if (!cmd || cfg().get("approval") === "readOnly") return out;
     for (let i = 0; ; i++) {
@@ -385,8 +396,8 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
     const root = folder(), names = [...new Set([...text.matchAll(/@([\w./-]*[\w/-])/g)].map((m) => m[1]).concat(tier === "cloud" ? (text.match(/[\w./-]+\.\w{2,5}\b/g) || []).filter((n) => !/^\.env/i.test(n) && fs.existsSync(path.join(root, n))) : []))], max = tier === "cloud" ? 60000 : 12000; let out = "", left = max;
     for (const n of names) {
       const f = path.resolve(root, n), rel = path.relative(root, f).replace(/\\/g, "/"); let st, real; try { st = fs.statSync(f); real = path.relative(fs.realpathSync(root), fs.realpathSync(f)); } catch { continue; }
-      if (rel.startsWith("..") || path.isAbsolute(rel) || real.startsWith("..") || path.isAbsolute(real) || project.SECRET.test(rel) || project.SECRET.test(real)) { this.post({ t: "note", bad: true, v: `Não incluí ${n}: arquivo protegido ou fora do projeto.` }); continue; }
-      if (st.isDirectory()) { out += `\n\n[Pasta ${rel}]\n${(await project.walk(f, 100)).join("\n")}`; continue; }
+      if (rel.startsWith("..") || path.isAbsolute(rel) || real.startsWith("..") || path.isAbsolute(real) || project.SECRET.test(rel) || project.SECRET.test(real) || project.hides(root, f)) { this.post({ t: "note", bad: true, v: `Não incluí ${n}: arquivo protegido, escondido no .venomignore ou fora do projeto.` }); continue; }
+      if (st.isDirectory()) { out += `\n\n[Pasta ${rel}]\n${(await project.walk(f, 100, root)).join("\n")}`; continue; }
       if (!st.isFile() || left <= 0) continue; const t = fs.readFileSync(f, "utf8"); if (t.includes("\0")) continue;
       out += `\n\n[Conteúdo de ${rel}${t.length > left ? ", só o começo" : ""}]\n\`\`\`\n${t.slice(0, left)}\n\`\`\``; left -= t.length;
     }
@@ -444,7 +455,9 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
       const d = this.changes().map((x) => `Arquivo ${path.relative(folder(), x.file)}:\n${x.d.lines.join("\n")}`).join("\n\n").slice(0, 40000), had = out;
       if (d) { const n = await this.step(`Revise a sua alteração contra o pedido, item por item, e procure casos que quebram. Se algo estiver errado ou faltando, corrija agora com a ferramenta edit. Se estiver tudo certo, não use ferramentas e responda só: Revisado.\n\nPedido:\n${[text, ...this.added].join("\n\nPedido extra, feito durante a tarefa:\n")}\n\nAlteração:\n${d}`); out = n.aborted || this.stopped ? n : n.edit === "fail" ? n : { ...had, edit: "ok" }; }
     }
+    if (!out.aborted && !out.error && !this.stopped && out.edit === "ok") await this.hook("depoisDeEditar");
     if (!out.aborted && !out.error && !this.stopped && !miss.length && out.edit === "ok") out = await this.tests(text, out);
+    if (!out.aborted && !this.stopped && this.changes().length) await this.hook("aoTerminar");
     this.cloudOk = false;
     this.report(text, miss);
     if (miss.length && !out.aborted && out.edit === "ok") out.edit = "incomplete";
@@ -466,7 +479,7 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
   async explore(p) {
     if (this.tier !== "cloud" || !this.cloudOk) return "ERRO: os exploradores só funcionam com o modelo da nuvem. Leia os arquivos você mesmo.";
     const qs = (Array.isArray(p.questions) ? p.questions : []).map(String).filter((x) => x.trim()).slice(0, 3); if (!qs.length) return "ERRO: nenhuma pergunta";
-    const { cli, node } = findPi(), dir = this.dir, env = { ...process.env, PI_CODING_AGENT_DIR: dir, PI_OFFLINE: "1", VENOM_MODE: "readOnly", VENOM_COPY: "0" }; delete env.ELECTRON_RUN_AS_NODE; delete env.NODE_OPTIONS;
+    const { cli, node } = findPi(), dir = this.dir, env = { ...process.env, PI_CODING_AGENT_DIR: dir, PI_OFFLINE: "1", VENOM_REGRAS: path.join(this.ctx.extensionPath, "regras.js"), VENOM_BLOCK: JSON.stringify(cfg().get("commands.block") || []), VENOM_MODE: "readOnly", VENOM_COPY: "0" }; delete env.ELECTRON_RUN_AS_NODE; delete env.NODE_OPTIONS;
     this.helpers ??= new Set(); let left = qs.length; this.post({ t: "status", v: `${qs.length} ${qs.length === 1 ? "explorador lendo" : "exploradores lendo"} o projeto…` });
     const one = (q) => new Promise((ok) => {
       const c = cp.spawn(node, [cli, "--mode", "json", "--offline", "--no-session", "--no-approve", "-ne", "-e", path.join(this.ctx.extensionPath, "guard.ts"), "-ns", "-np", "--tools", "read,bash", "--provider", "venom-gemini", "--model", "venom-rapido", "--append-system-prompt", "Você é um explorador: só lê o projeto e responde uma pergunta. Use poucos passos: ls, find e grep para achar, read para ler só o necessário. Não proponha mudanças. Responda em português, em até 25 linhas, com fatos e o caminho do arquivo com o número da linha. Se não achar, diga que não achou.", `Pergunta sobre este projeto:\n${q}`], { cwd: folder(), env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -640,7 +653,7 @@ class ChatView {
     else if (m.t === "send") {
       if (this.running) return void this.post({ t: "queued", v: m.v }); this.running = true; await this.open(m.more ? "Continuar de onde parou" : m.v);
       const note = this.moved ? `\n\n[Aviso: o usuário restaurou estes arquivos para uma versão anterior. Leia de novo antes de mudar: ${this.moved.join(", ")}]` : ""; this.moved = null;
-      this.usage.begin(m.v); let r; try { const seen = await this.look(m); r = await this.agent.task(m.v, (m.ctx ? context() : "") + note + seen, m.force, undefined, m.more); } finally { this.running = false; this.finishUsage(); this.store?.save(); }
+      this.usage.begin(m.v); let r; try { const seen = await this.look(m), sk = skills.called(folder(), m.v); r = await this.agent.task(m.v, (m.ctx ? context() : "") + note + seen + (sk ? skills.hint(sk) : ""), m.force, undefined, m.more); } finally { this.running = false; this.finishUsage(); this.store?.save(); }
       this.post({ t: "busy", v: false, stopped: !!r.aborted, failed: !!r.error });
       if (!r.aborted && (this.agent.tier === "fast" || r.error)) this.post({ t: "retry", v: m.v, strong: !!this.agent.ids.strong && this.agent.tier !== "strong", cloud: !!this.agent.ids.cloud && this.agent.tier !== "cloud", more: !!r.error && this.agent.tier === "cloud" });
     }
@@ -650,7 +663,7 @@ class ChatView {
     else if (m.t === "openShot") { if (/^f\w+\.jpg$/.test(m.v)) await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(path.join(this.shots, m.v)), { preview: true }); }
     else if (m.t === "rollback") await this.rollback(m.turn);
     else if (m.t === "term") { if (m.act === "stop") await this.terms.stop(m.id); else this.terms.all.get(m.id)?.term.show(); }
-    else if (m.t === "plan") { if (this.running) return void this.post({ t: "queued", v: m.v }); this.running = true; this.usage.begin(m.v); try { await this.open(m.v); await this.plan(m.v, await this.look(m)); } finally { this.running = false; this.finishUsage(); this.store?.save(); } }
+    else if (m.t === "plan") { if (this.running) return void this.post({ t: "queued", v: m.v }); this.running = true; this.usage.begin(m.v); try { await this.open(m.v); const sk = skills.called(folder(), m.v); await this.plan(m.v, (await this.look(m)) + (sk ? skills.hint(sk) : "")); } finally { this.running = false; this.finishUsage(); this.store?.save(); } }
     else if (m.t === "questions") { if (this.agent.asked?.id === m.id) this.agent.asked.ok(m.v.map((x) => String(x).slice(0, 1000))); }
     else if (m.t === "replan" || m.t === "runplan") {
       if (this.running) return; this.running = true; this.usage.begin(m.t === "replan" ? "Ajustar o plano" : m.title); await this.open(m.t === "replan" ? m.v : `Executar o plano: ${m.title}`);
@@ -659,6 +672,7 @@ class ChatView {
     else if (m.t === "steps") { if (this.running) return; this.running = true; this.usage.begin(m.goal); try { await this.runSteps(m.goal, m.steps); } finally { this.running = false; this.finishUsage(); this.store?.save(); } }
     else if (m.t === "stop") { this.cancel = true; this.planning?.abort(); await this.agent.stop(); }
     else if (m.t === "cloud") { if (this.agent.asking?.id === m.id) this.agent.asking.ok(m.v); }
+    else if (m.t === "skills") this.post({ t: "skills", v: skills.list(folder()).map((x) => ({ name: x.name, about: x.about })) });
     else if (m.t === "files") this.post({ t: "files", v: folder() ? await project.walk(folder()) : [] });
     else if (m.t === "answer") this.agent.answer(m.id, m.ok, m.always);
     else if (m.t === "diff") await this.diff(m.id);
@@ -687,7 +701,7 @@ class ChatView {
   }
   async files() {
     const root = folder(), out = [], skip = new Set(["node_modules", "vendor", ".git", "storage", "dist", "build", ".next", ".idea", ".vscode"]);
-    const walk = async (d, depth) => { if (out.length >= 150 || depth > 6) return; for (const e of (await fs.promises.readdir(d, { withFileTypes: true }).catch(() => [])).sort((x, y) => x.name.localeCompare(y.name))) { if (out.length >= 150) return; if (e.isDirectory()) { if (!skip.has(e.name)) await walk(path.join(d, e.name), depth + 1); } else if (e.isFile() && !/^\.env/i.test(e.name)) out.push(path.relative(root, path.join(d, e.name)).replace(/\\/g, "/")); } };
+    const walk = async (d, depth) => { if (out.length >= 150 || depth > 6) return; for (const e of (await fs.promises.readdir(d, { withFileTypes: true }).catch(() => [])).sort((x, y) => x.name.localeCompare(y.name))) { if (out.length >= 150) return; if (e.isDirectory()) { if (!skip.has(e.name)) await walk(path.join(d, e.name), depth + 1); } else if (e.isFile() && !/^\.env/i.test(e.name) && !project.hides(root, path.join(d, e.name))) out.push(path.relative(root, path.join(d, e.name)).replace(/\\/g, "/")); } };
     if (root) await walk(root, 0); return out;
   }
   // Conteúdo dos arquivos citados, para o plano não ser feito no escuro.
@@ -776,7 +790,7 @@ class ChatView {
 }
 function context() {
   const e = vscode.window.activeTextEditor; if (!e || e.document.uri.scheme !== "file" || !folder()) return "";
-  const rel = vscode.workspace.asRelativePath(e.document.uri); if (path.isAbsolute(rel) || /(^|[\\/])\.env(\.|$)/i.test(rel)) return "";
+  const rel = vscode.workspace.asRelativePath(e.document.uri); if (path.isAbsolute(rel) || /(^|[\\/])\.env(\.|$)/i.test(rel) || project.hides(folder(), e.document.uri.fsPath)) return "";
   const s = e.document.getText(e.selection);
   return `\n\n[Arquivo aberto no editor: ${rel}]` + (s ? `\n[Trecho selecionado, linhas ${e.selection.start.line + 1} a ${e.selection.end.line + 1}]\n\`\`\`\n${s.slice(0, 8000)}\n\`\`\`` : "");
 }
@@ -848,8 +862,8 @@ async function openStart(ctx) {
     else if (m.t === "ready") {
       try { const r = await vscode.commands.executeCommand("_workbench.getRecentlyOpened"); recent = (r?.workspaces || []).filter((x) => x.folderUri).slice(0, 6).map((x) => ({ uri: vscode.Uri.from(x.folderUri) })); } catch {}
       w.postMessage({ t: "recent", v: recent.map(({ uri: u }) => ({ name: path.basename(u.fsPath), dir: path.dirname(u.fsPath) })) });
-      try { const { models = [] } = await ollama("/api/tags"), n = cfg().get("model"); const ok = models.some((x) => x.name === n || x.name === n + ":latest"); w.postMessage({ t: "status", ok, v: ok ? `Ollama ligado, modelo ${n}` : `Ollama ligado, mas o modelo ${n} não está instalado` }); }
-      catch { w.postMessage({ t: "status", ok: false, v: "Ollama desligado. Abra o Ollama para usar o agente." }); }
+      if (await cloudOn(ctx)) { w.postMessage({ t: "status", ok: true, v: "Nuvem conectada. O agente está pronto." }); return; } try { const { models = [] } = await ollama("/api/tags"), n = cfg().get("model"); const ok = models.some((x) => x.name === n || x.name === n + ":latest"); w.postMessage({ t: "status", ok, v: ok ? `Ollama ligado, modelo ${n}` : `Ollama ligado, mas o modelo ${n} não está instalado` }); }
+      catch { w.postMessage({ t: "status", ok: false, v: "Nenhuma IA conectada. Clique em Trocar modelo para conectar." }); }
     }
   });
   w.html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${w.cspSource}; style-src ${w.cspSource}; script-src 'nonce-${nonce}'"><link rel="stylesheet" href="${uri("start.css")}"></head>
@@ -881,17 +895,28 @@ const start = (ctx) => {
   let hub, conf; mcp = new Mcp(ctx, () => conf?.draw()); voice = null; const quick = new Fast({ gemini: () => ctx.secrets.get("venom.gemini"), extra: () => extras(ctx), secrets: () => { const r = opened(); if (!r) return []; if (quick.sv?.r !== r || Date.now() - quick.sv.at > 60000) quick.sv = { r, at: Date.now(), v: cloud.envValues(r) }; return quick.sv.v; }, used: (x) => chat.agent.usage?.add(x), log: (v) => note(ctx, v), memory: (v) => (v ? ctx.globalState.update("tabTempo", v) : ctx.globalState.get("tabTempo")) });
   // O Tab não pergunta a cada letra: só usa a nuvem no projeto em que você já disse "sempre".
   const far = async (doc) => { if (cfg().get("autocomplete.source") === "pc") return false; if (far.at > Date.now() - 5000 && far.root === opened()) return far.v && inside(doc); far.at = Date.now(); far.root = opened(); far.v = !!far.root && vscode.workspace.isTrusted && (await cloudOn(ctx)) && (await chat.agent.always()) && (await quick.ready()); return far.v && inside(doc); }, inside = (doc) => { if (!doc) return true; const r = path.relative(opened(), doc.fileName); return !!r && !r.startsWith("..") && !path.isAbsolute(r); };
-  const nx = new Next(vscode, { ollama, cfg, fast: quick, far, log: (v) => note(ctx, v) }), chat = new ChatView(ctx), reg = (n, f) => ctx.subscriptions.push(vscode.commands.registerCommand(n, (...a) => Promise.resolve(f(...a)).catch((e) => vscode.window.showErrorMessage("Venom: " + e.message))));
+  const nx = new Next(vscode, { ollama, cfg, fast: quick, far, log: (v) => note(ctx, v) }), chat = ((nx.hidden = (x) => { try { return project.hides(opened(), x); } catch { return true; } }), new ChatView(ctx)), reg = (n, f) => ctx.subscriptions.push(vscode.commands.registerCommand(n, (...a) => Promise.resolve(f(...a)).catch((e) => vscode.window.showErrorMessage("Venom: " + e.message))));
   const focus = async () => { await vscode.commands.executeCommand("venom.chat.focus"); chat.post({ t: "focus" }); };
   ctx.subscriptions.push(vscode.window.registerWebviewViewProvider("venom.chat", chat, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.workspace.registerTextDocumentContentProvider("venom", { provideTextDocumentContent: (u) => DOCS.get(u.query) ?? "" }),
     vscode.languages.registerInlineCompletionItemProvider({ scheme: "file" }, new Complete({ next: nx, ollama, cfg, busy: () => chat.running && chat.agent.tier !== "cloud", log: (v) => note(ctx, v) })),
     mcp, vscode.workspace.onDidOpenTextDocument((d) => nx.open(d)), vscode.workspace.onDidChangeTextDocument((e) => nx.changed(e)),
     vscode.window.onDidChangeActiveTextEditor(() => chat.file()), vscode.window.onDidChangeTextEditorSelection(() => chat.file()),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (!e.affectsConfiguration("venom") || e.affectsConfiguration("venom.autocomplete")) return; const hard = ["ollamaUrl", "model", "strongModel", "cloudModel", "contextWindow", "thinking", "approval", "piPath"].some((k) => e.affectsConfiguration("venom." + k)); for (const c of hub.all()) hard ? c.renew() : c.config(); }),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (!e.affectsConfiguration("venom") || e.affectsConfiguration("venom.autocomplete")) return; const hard = ["ollamaUrl", "model", "strongModel", "cloudModel", "contextWindow", "thinking", "approval", "piPath", "commands.block"].some((k) => e.affectsConfiguration("venom." + k)); for (const c of hub.all()) hard ? c.renew() : c.config(); }),
     { dispose: () => { for (const c of hub.all()) { c.agent.kill(); c.agent.page.close(); c.terms.dispose(); c.store?.save(); } } });
   const pj = (chat.projects = new Projects(ctx, chat, folder, ollama, cfg)); try { pj.touch(); } catch {} later(8000, () => sweep(ctx));
   hub = new Hub({ ctx, main: chat, projects: pj, DOCS, lineDiff, walk: project.walk, trash: (f) => trash(f, ctx.globalStorageUri.fsPath), make: (root) => { const c = new ChatView(ctx, root); c.projects = pj; return c; } }); reg("venom.agents", async () => { await hub.toggle(); startPanel?.dispose(); }); ctx.subscriptions.push(vscode.window.onDidChangeActiveTextEditor((ed) => { if (ed?.document.uri.scheme === "file") hub.lastFile = ed.document.uri.toString(); }));
+  const auto = new Automacoes({ ctx, log: (v) => note(ctx, v), changed: () => conf?.auto(), projects: () => hub.projects_(), full: () => hub.full(),
+    run: async (a) => {
+      if (!fs.existsSync(a.root) || !hub.known(a.root)) throw new Error("O projeto não está mais na lista do Venom."); if (!(await cloudOn(ctx))) throw new Error("Conecte uma nuvem primeiro."); if (others.LIST[leader(ctx)]?.paid) throw new Error("O provedor principal é pago por uso. Automações não usam esse tipo, para não gerar cobrança sem você ver.");
+      const c0 = hub.fresh(a.root); if (!(await c0.run(() => c0.agent.always()))) { hub.forgetChat(c0); throw new Error('Falta liberar a nuvem: faça um pedido neste projeto e escolha "Sempre neste projeto".'); }
+      let c = c0; if (a.edit) { hub.forgetChat(c0); const dir = await pj.for(c0).copyOf(a.root, true, a.name, () => {}); c = hub.fresh(dir); } else c.agent.mode = "readOnly";
+      let end = {}, told; const old = c.onpost; c.onpost = (m) => { old(m); if (m.t === "busy" && !m.v) end = m; if (m.t === "fail") end = { failed: true }; if (["approve", "questions"].includes(m.t) && !told) { told = true; auto.told(a, { ask: true, chat: { root: c.root, id: c.store?.cur?.id } }); } };
+      const name = setInterval(() => { if (c.store?.cur) { clearInterval(name); Object.assign(c.store.cur, { title: a.name, named: true }); hub.draw(); } }, 100);
+      try { await c.run(() => c.on({ t: "send", v: a.text })); } finally { clearInterval(name); c.onpost = old; } if (c.store?.cur) { Object.assign(c.store.cur, { title: a.name, named: true }); c.store.save(true); }
+      const chat = { root: c.root, id: c.store?.cur?.id }; if (c !== hub.active) { hub.mark(c); c.agent.kill(); } hub.draw(); return { failed: end.failed, stopped: end.stopped, chat };
+    },
+    told: (a, r) => { const see = r.chat?.id ? "Ver" : "Abrir Automações", say = r.error ? vscode.window.showWarningMessage(`Venom: "${a.name}" não rodou. ${r.error}`, see) : vscode.window.showInformationMessage(`Venom: "${a.name}" ${r.ask ? "está esperando você" : r.failed ? "não terminou" : "terminou"}.`, see); say.then((x) => x && (r.chat?.id ? hub.openChat(r.chat) : conf.show("automacoes"))).then(undefined, () => {}); } }); auto.start();
   { const b = vscode.window.createStatusBarItem("venom.agents", vscode.StatusBarAlignment.Left, 1000); const paint = (on) => { b.text = on ? "$(code) Ir para o editor" : "$(comment-discussion) Ir para os agentes"; b.tooltip = `${on ? "Abrir os arquivos" : "Abrir a tela de agentes"} (Ctrl+Alt+A)`; b.color = on ? undefined : new vscode.ThemeColor("textLink.foreground"); vscode.commands.executeCommand("setContext", "venom.naTela", !!on); }; b.name = "Agentes ou editor"; b.command = "venom.agents"; hub.seen = paint; paint(false); b.show(); ctx.subscriptions.push(b); }
   ctx.subscriptions.push(vscode.window.createTreeView("venom.projects", { treeDataProvider: pj }), vscode.workspace.onDidSaveTextDocument(() => pj.refresh()), vscode.window.onDidChangeWindowState((e) => e.focused && pj.refresh()));
   const il = new Inline(chat, { ollama, cfg, ops, log: (v) => note(ctx, v), rules: () => project.rules(folder() || "").slice(0, 3000) }); ctx.subscriptions.push(vscode.languages.registerCodeLensProvider({ scheme: "file" }, il), vscode.window.onDidChangeVisibleTextEditors((l) => l.forEach((e) => il.live?.doc === e.document && il.paint(e, il.live))), vscode.workspace.onDidCloseTextDocument((d) => il.live?.doc === d && il.done(il.live)));
@@ -903,7 +928,7 @@ const start = (ctx) => {
   finder = new Search({ ctx, cfg, findPi, appRoot: vscode.env.appRoot, log: (v) => note(ctx, v), changed: () => conf?.found() }); ctx.subscriptions.push(finder); { const k = setTimeout(() => finder.open(opened()), 25000); ctx.subscriptions.push({ dispose: () => clearTimeout(k) }); }
   reg("venom.search", async () => { const root = folder(); if (!root) throw new Error("Abra uma pasta de projeto primeiro."); const q = await vscode.window.showInputBox({ title: "Buscar por significado", placeHolder: "Ex.: onde calcula o frete", prompt: finder.on ? "" : "Ligue a busca por significado em Configurações. Por enquanto, só por palavras." }); if (!q?.trim()) return; const h = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: "Buscando…" }, () => chat.agent.hits(q, 20)); if (!h.length) return void vscode.window.showInformationMessage("Nada parecido no projeto."); const p = await vscode.window.showQuickPick(h.map((x) => ({ label: path.basename(x.file), description: `${path.dirname(x.file) === "." ? "" : path.dirname(x.file) + " · "}linha ${x.line}`, detail: x.text.split("\n").map((l) => l.trim()).filter((l) => l.length > 3).slice(0, 2).join("  ").slice(0, 160), x })), { title: q, matchOnDescription: true, matchOnDetail: true }); if (p) await vscode.window.showTextDocument(vscode.Uri.file(path.join(root, p.x.file)), { selection: new vscode.Range(p.x.line - 1, 0, p.x.line - 1, 0) }); });
   reg("venom.exam", () => require("./prova.js").run({ ctx, cfg, findPi, firms: () => firms(ctx), make: (root) => { const c = new ChatView(ctx, root); c.projects = null; return c; }, log: (v) => note(ctx, v) }));
-  reg("venom.ask", focus); voice = new Voice({ gemini: () => ctx.secrets.get("venom.gemini"), ctx, cfg, findPi, log: (v) => note(ctx, v), changed: () => conf?.draw() }); ctx.subscriptions.push(voice); conf = new Config({ mcp, voice, finder, root: () => opened(), version: require("./package.json").version, TAB, tried: () => (nx.fail = nx.farFail = far.at = 0), tabInfo: async (again) => {
+  reg("venom.ask", focus); voice = new Voice({ gemini: () => ctx.secrets.get("venom.gemini"), ctx, cfg, findPi, log: (v) => note(ctx, v), changed: () => conf?.draw() }); ctx.subscriptions.push(voice); conf = new Config({ autos: auto, openChat: (x) => hub.openChat(x), mcp, voice, finder, root: () => opened(), version: require("./package.json").version, TAB, tried: () => (nx.fail = nx.farFail = far.at = 0), tabInfo: async (again) => {
     if (!(await cloudOn(ctx))) return { why: "Conecte uma nuvem acima para o Tab usar ela." }; if (!(await chat.agent.always())) return { why: "Este projeto ainda pergunta antes de usar a nuvem, e o Tab não pode perguntar a cada letra. Quando você escolher \"Sempre neste projeto\", ele passa a usar." }; const l = await quick.rank(again); far.at = 0; if (!l.length) return { why: "Nenhuma nuvem conectada foi rápida o bastante para o Tab." }; return { name: others.label(l[0].name), ms: ctx.globalState.get("tabTempo").ms[l[0].name], more: l.slice(1).map((x) => `${others.label(x.name)}, ${(ctx.globalState.get("tabTempo").ms[x.name] / 1000).toFixed(1).replace(".", ",")} s`), bad: Object.entries(ctx.globalState.get("tabTempo").bad || {}).map(([k, v]) => `${others.label(k)}: ${v}`) }; }, leader, ctx, cfg, ollama, projects: pj, scoped, changed: () => { for (const c of hub.all()) c.renew(); } }); reg("venom.config", (f) => conf.show(typeof f === "string" ? f : "")); reg("venom.lead", (id) => conf.lead(id)); reg("venom.gemini", () => conf.show("gemini")); reg("venom.others", () => conf.show("opencode")); reg("venom.test", () => setupTest(chat.ctx)); reg("venom.start", () => openStart(ctx));
   reg("venom.voice", async () => { const c = hub.panel?.visible && hub.active ? hub.active : chat; if (c === chat && !hub.panel?.visible) await focus(); await c.run(() => c.talk()); });
   // Revisão de pull request: usa a nuvem que você já conectou, com a mesma permissão por projeto.
@@ -913,7 +938,7 @@ const start = (ctx) => {
   const setup = new Setup({ ctx, cfg, ollama, conf, projects: pj, findPi, folder, walk: project.walk }); reg("venom.setup", () => setup.show()); reg("venom.keys", () => setup.sheet()); later(400, () => { require("./php.js").register(vscode, ctx, project.walk); require("./langs.js").register(vscode, ctx, project.walk); }); reg("venom.langs", () => setup.show("langs")); require("./update.js").register(vscode, ctx, reg, cfg, () => hub.all().some((c) => c.running));
   // Versão nova instalada com o Venom aberto: oferece recarregar, sem interromper nada.
   { const mine = require("./package.json").version, f = path.join(path.dirname(ctx.extensionUri.fsPath), "extensions.json"); let b; const look = () => { let v; try { v = JSON.parse(fs.readFileSync(f, "utf8")).find((x) => x.identifier?.id?.toLowerCase() === "five.venom")?.version; } catch {} if (!v || v === mine || b) return; b = vscode.window.createStatusBarItem("venom.nova", vscode.StatusBarAlignment.Left, 999); b.text = `$(refresh) Venom ${v} pronto: recarregar`; b.command = "venom.reload"; b.backgroundColor = new vscode.ThemeColor("statusBarItem.warningBackground"); b.show(); ctx.subscriptions.push(b); hub.say({ t: "newver", v }); hub.newver = v; }, k = setInterval(look, 15000); ctx.subscriptions.push({ dispose: () => clearInterval(k) }); }
-  reg("venom.reload", async () => { if (hub.all().some((c) => c.running)) { const a = await vscode.window.showWarningMessage("Há um agente trabalhando.", { modal: true, detail: "Recarregar interrompe a tarefa. A conversa e os arquivos ficam salvos." }, "Recarregar mesmo assim"); if (!a) return; } await vscode.commands.executeCommand("workbench.action.reloadWindow"); });
+  reg("venom.claude", () => require("./claude.js").open(folder())); reg("venom.docs", () => vscode.commands.executeCommand("markdown.showPreview", vscode.Uri.joinPath(ctx.extensionUri, "docs", "README.md"))); reg("venom.reload", async () => { if (hub.all().some((c) => c.running)) { const a = await vscode.window.showWarningMessage("Há um agente trabalhando.", { modal: true, detail: "Recarregar interrompe a tarefa. A conversa e os arquivos ficam salvos." }, "Recarregar mesmo assim"); if (!a) return; } await vscode.commands.executeCommand("workbench.action.reloadWindow"); });
   // "Abrir no editor" pede o código, não a tela de agentes de novo.
   const want = ctx.globalState.get("abrirEditor"), code = want && Date.now() - want.at < 180000 && folder() && path.relative(want.root, folder()) === ""; if (code) { ctx.globalState.update("abrirEditor", undefined); vscode.commands.executeCommand("workbench.view.explorer"); for (const g of vscode.window.tabGroups.all) for (const t of g.tabs) if (/venom\.agentes/.test(t.input?.viewType || "")) vscode.window.tabGroups.close(t); }
   if (code) ; else if (ctx.globalState.get("telaAgentes")) hub.show(); // uma vez aberta, volta sempre

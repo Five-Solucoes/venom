@@ -68,7 +68,7 @@ function elsewhere(d, live, line, size) {
 
 class Next {
   constructor(vscode, h) { this.v = vscode; this.h = h; this.hist = new History(); this.fail = 0; this.load = null; this.ready = false; for (const d of vscode.workspace.textDocuments) this.open(d); }
-  ok(d) { return d.uri.scheme === "file" && !SECRET.test(d.fileName) && d.lineCount < 12000 && !/\.(log|lock|min\.\w+)$|package-lock\.json$/.test(d.fileName); }
+  ok(d) { return d.uri.scheme === "file" && !this.hidden?.(d.fileName) && !SECRET.test(d.fileName) && d.lineCount < 12000 && !/\.(log|lock|min\.\w+)$|package-lock\.json$/.test(d.fileName); }
   open(d) { if (this.ok(d)) this.hist.see(String(d.uri), d.getText()); }
   name(d) { return this.v.workspace.asRelativePath(d.uri, false).replace(/\\/g, "/"); }
   changed(e) { const c = e.contentChanges.at(-1); if (c && this.ok(e.document)) this.hist.change(String(e.document.uri), this.name(e.document), e.document.getText(), c.range.start.line); }
