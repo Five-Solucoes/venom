@@ -61,7 +61,7 @@ class Bridge {
     const key = await this.key(); if (!key && !(await this.extra()).length) return fail(400, "Nenhuma nuvem conectada. Abra Configurações.");
     const parts = []; for await (const c of q) parts.push(c);
     let raw = Buffer.concat(parts).toString("utf8"); const pics = []; if (see) raw = raw.replace(/"data":"([A-Za-z0-9+/=]{200,})"/g, (_, d) => `"data":"#foto${pics.push(d) - 1}#"`); // a limpeza de segredos não pode mexer nos bytes da imagem
-    const clean = scrub(raw, envValues(this.root())), n = clean.n, body = clean.body.replace(/#foto(\d+)#/g, (x, i) => pics[i] ?? x);
+    const clean = scrub(raw, [...(this.hide?.() || []), ...envValues(this.root())]), n = clean.n, body = clean.body.replace(/#foto(\d+)#/g, (x, i) => pics[i] ?? x);
     if (n && n > (this.last || 0)) this.note(`Tirei ${n} ${n === 1 ? "segredo" : "segredos"} do texto antes de enviar.`);
     this.last = n;
     const ac = new AbortController(); r.on("close", () => ac.abort());
