@@ -78,6 +78,7 @@ function tokens(s: string): Tok[] | undefined {
 		// Entre aspas duplas, a barra invertida só é especial antes de $ ` " \ e fim de linha. "C:\pasta" é texto comum.
 		if (q) { if (ch === q) q = ""; else if (q === '"' && (/[$`]/.test(ch) || (ch === "\\" && /[$`"\\\n]|^$/.test(s[i + 1] ?? "")))) return; else cur += ch; continue; }
 		if (ch === '"' || ch === "'") { q = ch; open = true; continue; }
+		if (ch === "\\" && /[()!]/.test(s[i + 1] ?? "")) { cur += s[++i]; open = true; continue; } // \( e \) do find
 		if (/\s/.test(ch)) { if (cur || open) out.push({ t: cur, glob }); cur = ""; glob = false; open = false; continue; }
 		if (/[$`\\;&|<>(){}~!#\n\r]/.test(ch)) return;
 		if (/[*?[\]]/.test(ch)) glob = true;
@@ -87,21 +88,30 @@ function tokens(s: string): Tok[] | undefined {
 	if (cur || open) out.push({ t: cur, glob });
 	return out;
 }
-// Separa em && e | que estejam fora de aspas.
-function split(s: string): { cmd: string; piped: boolean }[] | undefined {
-	const out: { cmd: string; piped: boolean }[] = [];
-	let cur = "", q = "", piped = false;
+// Separa em && || ; | e linha nova que estejam fora de aspas.
+type Part = { cmd: string; piped: boolean; sep: string };
+function split(s: string): Part[] | undefined {
+	const out: Part[] = [];
+	let cur = "", q = "", sep = "";
+	const cut = (next: string) => { if (cur.trim()) out.push({ cmd: cur, piped: sep === "|", sep }); else if (next !== ";" || sep === "|" || sep === "&&" || sep === "||") return false; cur = ""; sep = next; return true; };
 	for (let i = 0; i < s.length; i++) {
-		const ch = s[i];
-		if (q) { if (ch === q) q = ""; cur += ch; continue; }
+		const ch = s[i], two = s.slice(i, i + 2);
+		if (q) { if (q === '"' && ch === "\\") { cur += ch + (s[++i] ?? ""); continue; } if (ch === q) q = ""; cur += ch; continue; }
 		if (ch === '"' || ch === "'") { q = ch; cur += ch; continue; }
-		if (ch === "&" && s[i + 1] === "&") { out.push({ cmd: cur, piped }); cur = ""; piped = false; i++; continue; }
-		if (ch === "|" && s[i + 1] !== "|" && s[i + 1] !== "&") { out.push({ cmd: cur, piped }); cur = ""; piped = true; continue; }
+		if (two === "&&" || two === "||") { if (!cut(two)) return; i++; continue; }
+		if (ch === "|" && s[i + 1] !== "&") { if (!cut("|")) return; continue; }
+		if (ch === ";" || ch === "\n") { if (cur.trim()) cut(";"); else if (ch === ";") return; continue; }
 		cur += ch;
 	}
 	if (q) return;
-	out.push({ cmd: cur, piped });
+	if (cur.trim()) out.push({ cmd: cur, piped: sep === "|", sep }); else if (sep && sep !== ";") return;
 	return out;
+}
+// Curinga em um nível só, como src/*.ts. Devolve os arquivos que casam, para conferir um por um.
+function expand(cwd: string, t: string): string[] | undefined {
+	const cut = t.lastIndexOf("/") + 1, dir = t.slice(0, cut), name = t.slice(cut); if (/[*?[\]{}]/.test(dir) || /[[\]{}]|\*\*|^\./.test(name)) return; // .e* poderia virar .env
+	const re = new RegExp("^" + name.replace(/[.+^$()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$", process.platform === "win32" ? "i" : "");
+	try { const l = fs.readdirSync(resolve(cwd, dir || ".")).filter((x) => (name.startsWith(".") || !x.startsWith(".")) && re.test(x)); return l.length > 2000 ? undefined : l.map((x) => dir + x); } catch { return; }
 }
 const HIDE = ["'.env*'", "'*.pem'", "'*.key'", "'*.pfx'", "'*.p12'", "'id_rsa*'", "'id_ed25519*'"].map((x) => `--exclude=${x}`).join(" ");
 export const ownCopy = (cmd: string) => cmd.replace(/^\s*cd "?\$\(mktemp -d\)"? && cp -(?:r|a|R|rp) "?\$\{?OLDPWD\}?"?\/\. \.\/? && (?=\S)/, "").replace(/^\s*(\w+)="?\$\(mktemp -d\)"? (?:&&|;) cp -(?:r|a|R|rp) (?:\.|\.\/\.) "?\$\{?\1\}?"?\/? && cd "?\$\{?\1\}?"? && (?=\S)/, "");
@@ -154,43 +164,61 @@ export function copyProject(root: string): string | undefined {
 }
 export { resolve as _resolve, inside as _inside, secret as _secret, BANNED as _banned };
 export function readOnly(command: string, root: string, wants?: string[]): string | undefined {
-	if (/[\n\r\0]/.test(command.trim())) return; // outra linha é outro comando
+	if (/[\r\0]/.test(command.trim())) return;
 	const parts = split(command.trim());
-	if (!parts) return;
+	if (!parts?.length) return;
+	// Com ; ou || um cd que falha deixaria o resto rodando em outra pasta. Aí só vale cd no começo, para uma pasta que existe.
+	if (parts.some((p) => p.sep === ";" || p.sep === "||") && parts.some((p, i) => /^\s*cd(\s|$)/.test(p.cmd) && i > 0)) return;
+	const loose = parts.some((p) => p.sep === ";" || p.sep === "||");
 	let cwd = root;
 	const done: string[] = [];
 	for (const p of parts) {
-		const text = p.cmd.replace(/\s+2>\s*(\/dev\/null|&1)(?=\s|$)/g, " ").trim();
+		const text = p.cmd.replace(/\s+(?:2>\s*(?:\/dev\/null|&1)|[1&]?>\s*\/dev\/null)(?=\s|$)/g, " ").replace(/^(\s*echo\s.*?)\$\?/, "$1").trim();
 		const tk = tokens(text);
 		if (!tk?.length) return;
-		const [name, ...a] = tk;
-		if (name.glob) return;
+		const [name, ...a] = tk; let here = cwd;
+		if (name.glob && name.t !== "[") return;
+		// git -C pasta: vale a pasta citada.
+		if (name.t === "git" && a[0]?.t === "-C" && a[1] && !a[1].glob) { here = resolve(cwd, a[1].t); a.splice(0, 2); if (!zone(root, here)) { if (!wants) return; wants.push(here); } }
 		const flags = a.filter((x) => x.t.startsWith("-")).map((x) => x.t), rest = a.filter((x) => !x.t.startsWith("-"));
 		const bad = (re: RegExp) => flags.some((f) => re.test(f));
-		const zones = new Set<string>([zone(root, cwd) ?? root]);
+		const zones = new Set<string>([zone(root, here) ?? root]);
 		// Fora das pastas liberadas: anota o que falta em "wants", para o Venom perguntar.
-		const ok = (x: Tok) => {
-			if (x.glob || x.t === "") return false; const p = resolve(cwd, x.t); if (secret(p)) return false; const z = zone(root, p);
+		const ok = (x: Tok): boolean => {
+			if (x.glob) { const l = expand(cwd, x.t); return !!l && l.every((t) => ok({ t, glob: false })); }
+			if (x.t === "") return false; const p = resolve(cwd, x.t); if (secret(p)) return false; const z = zone(root, p);
 			if (!z) { if (!wants) return false; wants.push(p); return true; }
 			zones.add(z); return !hidden(z, p);
 		};
 		const skips = () => { if (!R) return { grep: "", git: "" }; const l = [...zones].map((z) => R.skips(z)); return l.some((x) => !x) ? undefined : { grep: [...new Set(l.map((x) => x.grep))].join(""), git: [...new Set(l.map((x) => x.git))].join("") }; };
+		// Só o nome aparece, não o conteúdo: vale também para .env e chaves.
+		const named = (x: Tok): boolean => { const dir = x.glob ? x.t.slice(0, x.t.lastIndexOf("/") + 1) || "." : x.t; if (/[*?[\]{}]/.test(dir) || x.t === "") return false; const p = resolve(cwd, dir), z = zone(root, p); if (!z) { if (!wants) return false; wants.push(p); return true; } return secret(p) || !hidden(z, p); };
+		// Separa o valor das opções que pedem um: -A 5, -n 20, -e texto.
+		const files = (takes: RegExp) => { const out: Tok[] = []; for (let i = 0; i < a.length; i++) { if (a[i].t === "--") continue; if (a[i].t.startsWith("-") && a[i].t !== "-") { if (takes.test(a[i].t)) i++; } else out.push(a[i]); } return out; };
 		let extra = "";
 		switch (name.t) {
-			case "cd": if (p.piped || flags.length || rest.length !== 1 || !ok(rest[0])) return; cwd = resolve(cwd, rest[0].t); break;
+			case "cd": if (p.piped || flags.length || rest.length !== 1 || rest[0].glob || !ok(rest[0])) return; if (loose && !fs.existsSync(resolve(cwd, rest[0].t))) return; cwd = resolve(cwd, rest[0].t); break;
 			case "pwd": case "echo": if (a.some((x) => x.glob)) return; break;
-			case "ls": if (!rest.every(ok)) return; break;
+			case "true": case "date": case "which": case "basename": case "dirname": if (a.some((x) => x.glob) || (name.t === "date" && a.some((x) => !x.t.startsWith("+")))) return; break;
+			case "ls": if (!files(/^(-I|-w|-T)$/).every(named)) return; break;
+			case "stat": case "du": case "tree": if (bad(/^--(files0-from|fromfile|output)|^-\w*[oX]/) || !files(/^(-c|--format|-d|-L|-I|-P)$/).every(named)) return; break;
+			case "test": case "[": { const l = name.t === "[" ? a.slice(0, -1) : a; if (name.t === "[" && a.at(-1)?.t !== "]") return; if (l.length !== 2 || !/^-[defrs]$/.test(l[0].t) || !named(l[1])) return; break; }
+			case "diff": if (bad(/^--(to-file|from-file|exclude-from|output|unified=)|^-X/) || bad(/^-\w*r|^--recursive/) || rest.length !== 2 || !rest.every(ok)) return; break;
+			case "sort": case "uniq": case "cut": case "nl": case "tr": {
+				if (bad(/^-o|^--(output|files0-from|compress|temporary|random-source|output-delimiter)|^-T/) || a.some((x) => /^-\w+o/.test(x.t) && name.t === "sort")) return;
+				const l = files(name.t === "sort" ? /^(-k|-t)$/ : name.t === "cut" ? /^(-d|-f|-c|-b)$/ : /^(-n|-w|-s|-b|-f)$/); if (name.t === "tr" ? !p.piped : name.t === "uniq" ? l.length > 0 : !l.every(ok) || (!l.length && !p.piped)) return; break;
+			}
+			case "sed": { const l = a.filter((x) => !/^-(n|E|r|nE|nr)$/.test(x.t)); if (!a.some((x) => /^-n/.test(x.t)) || !l.length || l.some((x) => x.t.startsWith("-")) || !/^(\d+|\$)(,(\d+|\$|\+\d+))?p(;\s*(\d+|\$)(,(\d+|\$|\+\d+))?p)*$/.test(l[0].t) || !l.slice(1).every(ok) || (l.length < 2 && !p.piped)) return; break; }
 			case "cat": case "head": case "tail": case "wc": {
-				if (bad(/^-[a-zA-Z]*[fF]|^--(follow|files0-from|retry|pid)/) || !rest.every(ok)) return;
-				if (!p.piped && !rest.some((x) => !/^\d+$/.test(x.t))) return; // sem arquivo ficaria esperando o teclado
+				if (bad(/^-[a-zA-Z]*[fF]|^--(follow|files0-from|retry|pid)/)) return; const l = files(name.t === "head" || name.t === "tail" ? /^(-n|-c|--lines|--bytes)$/ : /^$/); if (!l.every(ok)) return;
+				if (!p.piped && !l.length) return; // sem arquivo ficaria esperando o teclado
 				break;
 			}
 			case "grep": {
-				if (bad(/^--(file|devices|directories|dereference|exclude|include-dir)|^-[a-zA-Z]*[fRdD]/)) return;
-				if (bad(/^-[a-zA-Z]*[eABCm]$|^--regexp$/)) return; // opções que consomem o próximo argumento
-				const files = rest.slice(1), rec = bad(/^-[a-zA-Z]*r|^--recursive$/);
-				if (!rest.length || !files.every(ok) || (!files.length && !p.piped && !rec)) return;
-				if (rec) { const s = skips(); if (!s) return; extra = ` ${HIDE}${s.grep}`; }
+				if (bad(/^--(file|devices|directories|dereference|exclude-from|include-dir)|^-[a-zA-Z]*[fRdD]/)) return;
+				const takes = /^-[a-zA-Z]*[eABCm]$|^--(regexp|include|exclude|exclude-dir|max-count|context|after-context|before-context)$/, l = files(takes), given = bad(/^-[a-zA-Z]*e|^--regexp/), at = given ? l : l.slice(1), rec = bad(/^-[a-zA-Z]*r|^--recursive$/);
+				if ((!given && !l.length) || !at.every(ok) || (!at.length && !p.piped && !rec)) return;
+				if (rec) { const s = skips(); if (!s || a.some((x) => x.t === "--")) return; extra = ` ${HIDE}${s.grep}`; }
 				break;
 			}
 			case "find": if (a.some((x) => x.glob || /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls|L|follow|files0-from)$/.test(x.t))) return; { const i = a.findIndex((x) => x.t.startsWith("-")); if (!a.slice(0, i < 0 ? a.length : i).every(ok)) return; } break;
@@ -207,8 +235,8 @@ export function readOnly(command: string, root: string, wants?: string[]): strin
 		}
 		let line = p.cmd.trim() + extra;
 		// git em outro projeto: sem os programas que a configuração de lá poderia chamar.
-		if (/^git\s/.test(line) && !inside(root, cwd)) { if (a[0]?.t === "diff") return; line = line.replace(/^git/, "git -c core.fsmonitor=false"); }
-		done.push((p.piped ? " | " : done.length ? " && " : "") + line);
+		if (/^git\s/.test(line) && !inside(root, here)) { if (a[0]?.t === "diff") return; line = line.replace(/^git/, "git -c core.fsmonitor=false"); }
+		done.push((done.length ? ` ${p.sep} ` : "") + line);
 	}
 	return done.join("");
 }
