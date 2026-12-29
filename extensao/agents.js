@@ -21,6 +21,7 @@ class Hub {
   forgetChat(c) { c.agent.kill(); const i = this.list.indexOf(c); if (i > 0) this.list.splice(i, 1); }
   async openChat(x) { if (this.panel && this.active) { this.panel.reveal(); return this.chat(x.root, x.id); } this.want = x; await this.show(); }
   heard(c, m) {
+    if (m.t === "busy") setTimeout(() => this.load?.(), 0);
     if (m.t === "busy" && !m.v && (c !== this.active || !this.panel?.visible) && c.store?.cur) this.setId("naoLidas", c.store.cur.id, true);
     if (["busy", "approve", "cloud", "questions", "answered", "user", "clear", "secret", "secretdone"].includes(m.t)) this.draw(); if (c === this.active && ["tooldone", "busy", "undone", "restored", "note", "commitDone", "commitGone"].includes(m.t)) this.right(); if (m.t === "titled") this.draw();
     // O que você deixou na fila de uma conversa que não está na tela segue quando ela termina.
@@ -28,10 +29,14 @@ class Hub {
   }
   say(m) { this.panel?.webview.postMessage(m); }
   send(c, m) { return c.run(() => c.on(m)).catch((e) => c.post({ t: "fail", v: e.message })); }
-  async show() {
+  async show(ask) {
+    if (!this.panel && this.only && !this.here) {
+      const other = async () => { const v = ask || this.want || { root: this.main.root }; this.want = null; return this.only.ring(v); };
+      if (this.only.owner() || !this.only.take(this.answer)) { if (await other()) return; const a = await vscode.window.showWarningMessage("A tela de agentes está aberta em outra janela do Venom, e ela não respondeu.", "Abrir aqui mesmo assim"); if (!a) return; this.here = true; }
+    }
     await this.ctx.globalState.update("telaAgentes", true); const tidy = () => { for (const c of ["workbench.action.closeSidebar", "workbench.action.closePanel", "workbench.action.closeAuxiliaryBar"]) vscode.commands.executeCommand(c).then(undefined, () => {}); }; if (this.panel) { this.panel.reveal(); return tidy(); }
     const p = (this.panel = vscode.window.createWebviewPanel("venom.agentes", "Agentes", vscode.ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true })); p.iconPath = vscode.Uri.joinPath(this.ctx.extensionUri, "media", "icon.png");
-    const own = p.webview; p.onDidDispose(() => { this.active?.detach(own); this.active = null; this.panel = null; this.seen?.(false); }); p.onDidChangeViewState(() => { this.seen?.(p.active); if (p.visible && this.unread(this.active?.store?.cur?.id)) { this.setId("naoLidas", this.active.store.cur.id, false); this.draw(); } });
+    const own = p.webview; p.onDidDispose(() => { this.active?.detach(own); this.active = null; this.panel = null; this.here = false; this.only?.drop(); this.seen?.(false); }); p.onDidChangeViewState(() => { this.seen?.(p.active); if (p.visible && this.unread(this.active?.store?.cur?.id)) { this.setId("naoLidas", this.active.store.cur.id, false); this.draw(); } });
     p.webview.onDidReceiveMessage((m) => this.on(m).catch((e) => (this.active ? this.active.post({ t: "fail", v: e.message }) : vscode.window.showErrorMessage("Venom: " + e.message))));
     this.main.page(p.webview, true); tidy(); this.seen?.(true);
     // Aba fixada, sempre a primeira: Ctrl+F4 e o clique do meio não fecham.

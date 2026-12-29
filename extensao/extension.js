@@ -9,7 +9,7 @@ const { AsyncLocalStorage } = require("node:async_hooks");
 const cloud = require("./cloud.js");
 const project = require("./project.js");
 const others = require("./providers.js"), { Setup, paths } = require("./setup.js"); paths();
-const { Store, cut } = require("./store.js"), segredo = require("./segredo.js");
+const { Store, cut } = require("./store.js"), segredo = require("./segredo.js"), { Only } = require("./janela.js");
 const { Terminals } = require("./terminal.js");
 const { Usage, goMeters, nameOf } = require("./usage.js");
 const { Projects } = require("./projects.js");
@@ -277,6 +277,8 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
     // Envio de teste: o Venom só acessa servidor local que o próprio agente abriu. Se o .env indicar produção, pergunta uma vez por conversa.
     const probe = kind === "command" && a.http && atEnd() && (this.httpOk || (agent && !project.risky(folder()) && (a.page || !comandos.effects(a.command))));
     if (known || free || probe) return void this.send({ type: "extension_ui_response", id: m.id, confirmed: true });
+    // Você pediu o deploy neste pedido: rodar o script de deploy do projeto já está aprovado.
+    if (kind === "command" && !a.http && !a.page && agent && run === "auto" && comandos.wanted([this.goal, ...(this.later || [])]) && comandos.deploys(a.command, folder(), this.reach)) { this.post({ t: "note", v: "Rodando o deploy que você pediu." }); return void this.send({ type: "extension_ui_response", id: m.id, confirmed: true }); }
     // Revisão automática, como no Cursor: uma IA rápida libera o que é rotina. O que é sério nem chega nela.
     if (kind === "command" && !a.page && agent && run === "auto" && this.tier === "cloud" && this.cloudOk && this.bridge && !a.judged) {
       a.why = project.risky(folder()) || (a.http ? "" : comandos.serious(a.command, folder(), this.reach));
@@ -616,7 +618,10 @@ class ChatView {
   run(f) { return this.home ? where.run({ root: this.home }, f) : f(); }
   get root() { return this.home || opened(); }
   // Liga uma tela a esta conversa: manda o histórico e o que ainda espera resposta.
+  // A outra janela mexeu nesta conversa: pega do disco o que ela fez, com a memória do agente.
+  catchUp() { if (this.running || !this.store?.cur || this.store.elsewhere() || !this.store.outdated()) return false; this.store.fresh(); this.agent.kill(); this.agent.session = this.store.cur.session; return true; }
   attach(w) {
+    this.catchUp();
     this.views.add(w); const q = this.queue; this.queue = []; const say = (m) => w.postMessage(m); say({ t: "model", name: cfg().get("model"), ctx: cfg().get("contextWindow"), mode: cfg().get("approval") }); this.config();
     if (this.store?.cur) say({ t: "replay", v: this.store.cur.events, points: this.store.points.map((p) => p.turn), busy: this.running, half: this.half() }); else { say({ t: "clear", quiet: true }); q.forEach(say); }
     if (this.home) say({ t: "file", v: "" }); else this.file(); if (this.pend?.length) this.pend.forEach(say); if (this.store?.cur) this.cards.forEach(say); say({ t: "terms", v: this.terms.list() });
@@ -660,7 +665,7 @@ class ChatView {
   }
   // Tarefa que ficou pela metade porque o Venom fechou.
   // Espera a outra janela terminar e mostra o que ela fez.
-  follow() { clearTimeout(this.ft); const id = this.store?.cur?.id; if (!id) return; this.ft = setTimeout(() => { if (this.running || this.store?.cur?.id !== id || !this.views.size) return; if (this.store.elsewhere()) return this.follow(); this.store.fresh(); this.agent.kill(); this.agent.session = this.store.cur.session; this.replay(); }, 3000); this.ft.unref?.(); }
+  follow() { clearTimeout(this.ft); const id = this.store?.cur?.id; if (!id) return; this.ft = setTimeout(() => { if (this.running || this.store?.cur?.id !== id || !this.views.size) return; if (this.store.elsewhere()) return this.follow(); if (!this.catchUp()) { this.store.fresh(); this.agent.session = this.store.cur.session; } this.replay(); }, 3000); this.ft.unref?.(); }
   half() { if (!this.running && this.store?.elsewhere()) { this.follow(); return { t: "half", other: true }; } return !this.running && cut(this.store?.cur) ? { t: "half", v: this.store.cur.run.v } : null; }
   // Senha digitada no pedido: pergunta antes de qualquer coisa sair do computador. Devolve false se o usuário desistiu.
   async guardSecrets(m) {
@@ -706,7 +711,7 @@ class ChatView {
     if (m.t === "letgo") return void this.store?.ended();
     if (["send", "plan", "steer", "replan"].includes(m.t) && !m.more && !this.told && !(m.t !== "steer" && this.running)) {
       if (!this.running && this.store?.elsewhere()) { this.post({ t: "back", v: m.v }); this.post({ t: "busy", v: false, stopped: true }); return void this.post({ t: "half", other: true }); }
-      if (!this.running && this.store?.cur) { const n = this.store.cur.events.length, at = this.store.cur.at, d = this.store.peek(); if (d && d.at > at && d.events.length > n) { this.store.fresh(); this.agent.kill(); this.agent.session = this.store.cur.session; this.replay(); this.post({ t: "busy", v: true }); } }
+      if (this.catchUp()) { this.replay(); this.post({ t: "busy", v: true }); }
       const was = this.running, text = m.v; if (!was) this.running = true; let ok = false; try { ok = await this.guardSecrets(m); } finally { if (!was) this.running = false; }
       if (!ok) { this.post({ t: "back", v: text, mid: was }); if (!was) this.post({ t: "busy", v: false, stopped: true }); return; }
     }
@@ -979,7 +984,11 @@ const start = (ctx) => {
     vscode.workspace.onDidChangeConfiguration((e) => { if (!e.affectsConfiguration("venom") || e.affectsConfiguration("venom.autocomplete")) return; const hard = ["ollamaUrl", "model", "strongModel", "cloudModel", "contextWindow", "thinking", "approval", "piPath", "commands.block"].some((k) => e.affectsConfiguration("venom." + k)); for (const c of hub.all()) hard ? c.renew() : c.config(); }),
     { dispose: () => { for (const c of hub.all()) { c.agent.kill(); c.agent.page.close(); c.terms.dispose(); c.store?.save(); } } });
   const pj = (chat.projects = new Projects(ctx, chat, folder, ollama, cfg)); try { pj.touch(); } catch {} later(8000, () => sweep(ctx));
-  hub = new Hub({ ctx, main: chat, projects: pj, DOCS, lineDiff, walk: project.walk, trash: (f) => trash(f, ctx.globalStorageUri.fsPath), make: (root) => { const c = new ChatView(ctx, root); c.projects = pj; c.source = (r) => pj.origin(r)?.of; return c; } }); chat.source = (r) => pj.origin(r)?.of; // Precisa de você ou terminou: aviso do Windows se o Venom não está na frente; aviso na janela se você está em outra conversa.
+  hub = new Hub({ ctx, main: chat, projects: pj, DOCS, lineDiff, walk: project.walk, trash: (f) => trash(f, ctx.globalStorageUri.fsPath), make: (root) => { const c = new ChatView(ctx, root); c.projects = pj; c.source = (r) => pj.origin(r)?.of; return c; } }); chat.source = (r) => pj.origin(r)?.of;
+  // Tela de agentes em uma janela só.
+  hub.only = new Only(ctx.globalStorageUri.fsPath); hub.answer = async (v) => { vscode.commands.executeCommand("workbench.action.focusWindow").then(undefined, () => {}); const f = v?.c && calls.get(v.c); if (f) await f(); else if (v?.id && v.root) await hub.openChat(v); else { await hub.show(); if (v?.root && hub.known(v.root) && hub.active?.root !== v.root) hub.blank(v.root); } }; ctx.subscriptions.push({ dispose: () => hub.only.drop() });
+  // Com um agente trabalhando, o Venom confirma antes de fechar. Só mexe na opção se você nunca escolheu uma.
+  { const set = (on) => { const w = vscode.workspace.getConfiguration("window"), now = w.inspect("confirmBeforeClose")?.globalValue, ours = ctx.globalState.get("confirmaFechar"); if (on && now === undefined) return ctx.globalState.update("confirmaFechar", true).then(() => w.update("confirmBeforeClose", "always", vscode.ConfigurationTarget.Global)); if (!on && ours) return Promise.resolve(now === "always" ? w.update("confirmBeforeClose", undefined, vscode.ConfigurationTarget.Global) : null).then(() => ctx.globalState.update("confirmaFechar", undefined)); }; let was = null, line = Promise.resolve(); hub.load = () => { const on = hub.all().some((c) => c.running); if (on === was) return; was = on; line = line.then(() => set(on)).catch(() => {}); }; if (!hub.only.owner()) hub.load(); } // Precisa de você ou terminou: aviso do Windows se o Venom não está na frente; aviso na janela se você está em outra conversa.
   const calls = new Map(), callFrom = (c) => { c.oncall = (x) => { if (cfg().get("notify") === false) return; const last = c.lastCall; c.lastCall = { at: Date.now(), ask: x.ask }; if (!x.ask && last?.ask && Date.now() - last.at < 3000) return; clearTimeout(c.callT); c.callT = setTimeout(() => {
     if (x.ask && !c.running && !c.cards.size && !/plano/i.test(x.text)) return; const chatOf = { root: c.root || c.run(() => folder()), id: c.store?.cur?.id }, name = c.store?.cur?.title || "Venom", see = () => (chatOf.root && chatOf.id ? hub.openChat(chatOf) : hub.show()), onScreen = (hub.panel?.visible && hub.active === c) || (c === chat && chat.view?.visible);
     if (vscode.window.state.focused) { if (!onScreen) vscode.window.showInformationMessage(`${name}: ${avisos.clean(x.text, 160)}`, "Ver").then((y) => y && see()).then(undefined, () => {}); return; }
@@ -989,8 +998,8 @@ const start = (ctx) => {
   const calm = () => !!hub.panel?.visible; for (const c of hub.all()) { callFrom(c); c.terms.quiet = calm; } const make = hub.make; hub.make = (r) => { const c = make(r); callFrom(c); c.terms.quiet = calm; return c; };
   shut = () => Promise.all(hub.all().flatMap((c) => [...c.terms.all.values()].filter((t) => t.on).map((t) => c.terms.kill(t)))); // servidores de teste não ficam ligados depois que o Venom fecha ou recarrega
   // O clique no aviso só mostra a conversa. O endereço não carrega pasta nem comando.
-  ctx.subscriptions.push(vscode.window.registerUriHandler({ handleUri: (u) => { if (u.path !== "/ver") return; const f = calls.get(new URLSearchParams(u.query).get("c")); return Promise.resolve(f ? f() : hub.show()).catch(() => {}); } }));
-  reg("venom.agents", async () => { await hub.toggle(); startPanel?.dispose(); }); ctx.subscriptions.push(vscode.window.onDidChangeActiveTextEditor((ed) => { if (ed?.document.uri.scheme === "file") hub.lastFile = ed.document.uri.toString(); }));
+  ctx.subscriptions.push(vscode.window.registerUriHandler({ handleUri: (u) => { if (u.path !== "/ver") return; const k = new URLSearchParams(u.query).get("c"), f = calls.get(k); return Promise.resolve(f ? f() : hub.show({ c: k })).catch(() => {}); } }));
+  reg("venom.agents", async () => { await hub.toggle(); if (hub.panel) startPanel?.dispose(); }); ctx.subscriptions.push(vscode.window.onDidChangeActiveTextEditor((ed) => { if (ed?.document.uri.scheme === "file") hub.lastFile = ed.document.uri.toString(); }));
   const auto = new Automacoes({ ctx, log: (v) => note(ctx, v), changed: () => conf?.auto(), projects: () => hub.projects_(), full: () => hub.full(),
     run: async (a) => {
       if (!fs.existsSync(a.root) || !hub.known(a.root)) throw new Error("O projeto não está mais na lista do Venom."); if (!(await cloudOn(ctx))) throw new Error("Conecte uma nuvem primeiro."); if (others.LIST[leader(ctx)]?.paid) throw new Error("O provedor principal é pago por uso. Automações não usam esse tipo, para não gerar cobrança sem você ver.");
@@ -1026,7 +1035,7 @@ const start = (ctx) => {
   reg("venom.claude", () => require("./claude.js").open(folder())); reg("venom.docs", () => vscode.commands.executeCommand("markdown.showPreview", vscode.Uri.joinPath(ctx.extensionUri, "docs", "README.md"))); reg("venom.reload", async () => { if (hub.all().some((c) => c.running)) { const a = await vscode.window.showWarningMessage("Há um agente trabalhando.", { modal: true, detail: "Recarregar interrompe a tarefa. A conversa e os arquivos ficam salvos." }, "Recarregar mesmo assim"); if (!a) return; } await vscode.commands.executeCommand("workbench.action.reloadWindow"); });
   // "Abrir no editor" pede o código, não a tela de agentes de novo.
   const want = ctx.globalState.get("abrirEditor"), code = want && Date.now() - want.at < 180000 && folder() && path.relative(want.root, folder()) === ""; if (code) { ctx.globalState.update("abrirEditor", undefined); vscode.commands.executeCommand("workbench.view.explorer"); for (const g of vscode.window.tabGroups.all) for (const t of g.tabs) if (/venom\.agentes/.test(t.input?.viewType || "")) vscode.window.tabGroups.close(t); }
-  if (code) ; else if (ctx.globalState.get("telaAgentes")) hub.show(); // uma vez aberta, volta sempre
+  if (code) ; else if (ctx.globalState.get("telaAgentes") && hub.only.owner()) { if (!vscode.workspace.workspaceFolders && !vscode.window.tabGroups.all.some((g) => g.tabs.length)) openStart(ctx); } else if (ctx.globalState.get("telaAgentes")) hub.show(); // uma vez aberta, volta sempre, mas em uma janela só
   else if (cfg().get("openOnStart") && !ctx.globalState.get("preparado")) setup.first().then((yes) => (yes ? (setup.show(), vscode.commands.executeCommand("workbench.action.closeAuxiliaryBar")) : !vscode.workspace.workspaceFolders && openStart(ctx))).catch(() => {});
   else if (cfg().get("openOnStart") && !vscode.workspace.workspaceFolders && !vscode.window.tabGroups.all.some((g) => g.tabs.length)) openStart(ctx);
   if (cfg().get("openOnStart") && ctx.globalState.get("preparado") && !ctx.workspaceState.get("opened")) { ctx.workspaceState.update("opened", true); focus().catch(() => {}); }

@@ -34,14 +34,16 @@ class Store {
   elsewhere() { if (!this.cur) return false; const x = read(path.join(this.dir, "lista.json"), []).find((c) => c.id === this.cur.id)?.run; return !!x && x.pid !== process.pid && alive(x.pid); }
   peek() { return this.cur && read(this.file(this.cur.id), null); }
   // Traz do disco o que a outra janela escreveu.
-  fresh() { const c = this.cur && read(this.file(this.cur.id), null); if (c) { this.cur = c; this.points = read(this.file(c.id, "pontos"), []); } return c; }
+  fresh() { const c = this.cur && read(this.file(this.cur.id), null); if (c) { this.behind = false; this.cur = c; this.points = read(this.file(c.id, "pontos"), []); } return c; }
   // Marca o pedido em andamento já no disco. Se o Venom fechar no meio, a marca fica e dá para continuar.
   started(v) { if (!this.cur) return; this.cur.run = { v: String(v), pid: process.pid, at: Date.now() }; this.save(true); }
   ended() { if (this.cur?.run) { delete this.cur.run; this.save(true); } }
   later() { this.timer ??= setTimeout(() => this.save(), 1200); }
+  // O disco tem algo mais novo do que esta janela conhece? Aí a outra janela trabalhou nesta conversa, e gravar por cima apagaria o que ela fez.
+  outdated() { const c = this.cur; if (!c) return false; const x = read(path.join(this.dir, "lista.json"), []).find((y) => y.id === c.id); return !!x && ((x.rev || 0) > (c.rev || 0) || (!x.rev && x.at > c.at)); }
   save(still) {
-    clearTimeout(this.timer); this.timer = null; const c = this.cur; if (!c?.events.length || this.elsewhere()) return; if (!still) c.at = Date.now();
-    try { write(this.file(c.id), c); const l = read(path.join(this.dir, "lista.json"), []).filter((x) => x.id !== c.id); l.push({ id: c.id, title: c.title, at: c.at, ...(c.run ? { run: { pid: c.run.pid } } : {}) }); write(path.join(this.dir, "lista.json"), l); } catch {}
+    clearTimeout(this.timer); this.timer = null; const c = this.cur; if (!c?.events.length || this.elsewhere()) return; if (this.outdated() && c.run?.pid !== process.pid) return void (this.behind = true); c.rev = (c.rev || 0) + 1; if (!still) c.at = Date.now();
+    try { write(this.file(c.id), c); const l = read(path.join(this.dir, "lista.json"), []).filter((x) => x.id !== c.id); l.push({ id: c.id, title: c.title, at: c.at, rev: c.rev, ...(c.run ? { run: { pid: c.run.pid } } : {}) }); write(path.join(this.dir, "lista.json"), l); } catch {}
   }
   open(id) { this.save(); const c = read(this.file(id), null); if (!c) throw new Error("Não consegui abrir esta conversa."); this.cur = c; this.points = read(this.file(id, "pontos"), []); return c; }
   close() { this.save(); this.cur = null; this.points = []; }
