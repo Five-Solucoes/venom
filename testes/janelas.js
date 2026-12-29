@@ -1,0 +1,6 @@
+// Tarefa pela metade e conversa aberta em duas janelas do Venom.
+const a = require("assert"), fs = require("fs"), path = require("path"), os = require("os"), cp = require("child_process"), { Store, cut } = require("../extensao/store.js"), B = path.join(os.tmpdir(), "venom-jan"); fs.rmSync(B, { recursive: true, force: true });
+const s = new Store(B, "/x"); s.begin("faça algo"); s.add({ t: "user", v: "faça algo" }); s.started("faça algo"); a.ok(!cut(s.cur), "sou eu que estou rodando"); a.ok(!s.elsewhere());
+const disk = (pid) => { for (const f of [s.file(s.cur.id), path.join(s.dir, "lista.json")]) fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/"pid":\d+/g, `"pid":${pid}`)); }, id = s.cur.id;
+const other = cp.spawn(process.execPath, ["-e", "setTimeout(()=>{},60000)"]); disk(other.pid); const w = new Store(B, "/x"); w.open(id); a.ok(w.elsewhere(), "outra janela viva"); a.ok(!cut(w.cur)); w.cur.title = "estraguei"; w.save(true); a.ok(!fs.readFileSync(w.file(id), "utf8").includes("estraguei"), "não grava por cima");
+other.once("exit", () => { const x = new Store(B, "/x"); x.open(id); a.ok(cut(x.cur), "o Venom fechou no meio"); a.ok(!x.elsewhere()); a.equal(x.cur.run.v, "faça algo"); a.ok(cut(x.list()[0])); x.ended(); a.ok(!x.list()[0].run && !x.peek().run); console.log("PASSOU"); }); other.kill("SIGKILL");
