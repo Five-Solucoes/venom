@@ -162,4 +162,15 @@ function facts(root, ports, reach) {
   out.ambiente = out.ambiente.slice(0, 12); if (!out.ambiente.length) out.ambiente = "nenhum .env diz qual é o ambiente"; return out;
 }
 function verdict(text) { try { const j = JSON.parse(/\{[\s\S]*\}/.exec(String(text))[0]); return { ok: j.ok === true, why: String(j.motivo || "").replace(/\s+/g, " ").slice(0, 140) }; } catch { return { ok: false, why: "" }; } }
-module.exports = { split, runs, kinds, serious, verdict, effects, facts, JUDGE };
+// O usuário mandou publicar neste pedido? Perguntar se já foi feito, ou dizer para não fazer, não conta.
+function wanted(texts) {
+  return [].concat(texts).filter(Boolean).some((t) => { const s = String(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    if (/\b(nao|sem|nunca|antes de)\s+(\w+\s+){0,2}(deploy|deplyo|publi\w+|sub(a|ir)\b|coloqu?e? no ar)/.test(s)) return false;
+    return /\b(faca|fazer|faz|roda|rode|rodar|continue|continua|termine|refaca|pode|quero|execute|manda|mande)\s+(\w+\s+){0,4}(deploy|deplyo)\b/.test(s) || /\b(suba|sobe|subir|publique|publica|publicar)\b(?!\s+(o |a )?(servidor|server|docker|container|localhost|dev))/.test(s) || /\bcoloqu?e?\s+(\w+\s+){0,3}no ar\b/.test(s) || /^\s*deploy\b/.test(s); });
+}
+// Só o script de deploy do próprio projeto. O resto do comando é conferido como qualquer outro.
+const DEPLOY = /(^|&&\s*|;\s*|\n\s*)((?:[A-Z][A-Z0-9_]*=(?:'[^']*'|"[^"$`\\]*"|[^\s$`;&|'"<>()]*)\s+)*)(?:(?:python3?|py|node|bash|sh)\s+(?:\.\/)?((?:[\w-][\w.-]*\/)*[\w.-]*deploy[\w.-]*\.(?:py|js|mjs|cjs|ts|sh))|(?:npm|pnpm|yarn|bun)\s+run\s+[\w:.-]*deploy[\w:.-]*)((?:\s+--?[\w-]+(?:=[\w.\/-]+)?)*)(?=\s*(?:$|;|&&|\||>|2>|\n))/g;
+function deploys(cmd, root, reach) {
+  let n = 0, bad = false; const soft = String(cmd || "").replace(DEPLOY, (_, a, env, file, flags) => { n++; if (file && !fs.existsSync(path.join(root, file))) bad = true; return `${a}npm run build${flags}`; }); return n > 0 && !bad && !serious(soft, root, reach);
+}
+module.exports = { wanted, deploys, split, runs, kinds, serious, verdict, effects, facts, JUDGE };
