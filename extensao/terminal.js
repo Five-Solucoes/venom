@@ -6,7 +6,9 @@ const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 class Terminals {
   constructor(changed) { this.all = new Map(); this.n = 0; this.changed = changed; }
   list() { return [...this.all.values()].map((t) => ({ id: t.id, command: t.command, on: t.on, code: t.code, url: t.ports.size ? `http://localhost:${[...t.ports][0]}` : "" })); }
-  get(id) { const all = [...this.all.values()], live = all.filter((x) => x.on), n = /\d+/.exec(String(id ?? ""))?.[0]; const t = (id && (this.all.get(String(id)) || all.find((x) => x.command === String(id)) || this.all.get(n))) || (!id || live.length === 1 ? live.at(-1) || all.at(-1) : null); if (!t) throw new Error("Esse terminal não existe. Use list para ver os abertos."); return t; }
+  get(id) { const all = [...this.all.values()], live = all.filter((x) => x.on), n = /\d+/.exec(String(id ?? ""))?.[0]; const t = (id && (this.all.get(String(id)) || all.find((x) => x.command === String(id)) || this.all.get(n))) || (!id || live.length === 1 ? live.at(-1) || all.at(-1) : null); if (!t) throw new Error(`O terminal "${String(id).slice(0, 60)}" não está aberto. ${this.open()}`); return t; }
+  // Diz o que está aberto junto com o erro, para o agente não gastar outra chamada perguntando.
+  open() { const l = [...this.all.values()].map((t) => `${t.id}: ${t.command} (${this.status(t)})`); return l.length ? `Abertos agora:\n${l.join("\n")}` : "Nenhum está aberto: o Venom foi reaberto ou ele já fechou. Use start para abrir de novo."; }
   async start(command, cwd) {
     const live = [...this.all.values()].filter((t) => t.on); const same = live.find((t) => t.command === command); if (same) return `Já está rodando no terminal ${same.id}. Para recarregar o código, use stop e depois start.\n${this.tail(same, 1500)}`;
     if (live.length >= 4) throw new Error("Já existem 4 terminais rodando. Pare um antes.");
@@ -33,7 +35,7 @@ class Terminals {
   http(method, url, body, extra = {}) {
     const more = {}; for (const [k, v] of Object.entries(extra || {})) if (/^[\w-]{1,60}$/.test(k) && !/^(host|content-length|transfer-encoding|connection)$/i.test(k) && /^[\t\x20-\x7e]*$/.test(String(v))) more[k.toLowerCase()] = String(v);
     const u = new URL(url), live = [...this.all.values()].filter((t) => t.on), okPort = live.some((t) => t.ports.has(u.port || "80"));
-    if (u.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(u.hostname) || !okPort) throw new Error("Só posso acessar um servidor local que esteja rodando em um terminal aberto por você com start.");
+    if (u.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(u.hostname) || !okPort) throw new Error(`Só posso acessar um servidor local que esteja rodando em um terminal aberto por você com start. ${this.open()}`);
     const one = (host) => new Promise((ok, no) => { const r = http.request({ host, port: u.port || 80, path: u.pathname + u.search, method, headers: { host: u.host, ...(body ? { "content-type": /^\s*[[{]/.test(body) ? "application/json" : "text/plain", "content-length": Buffer.byteLength(body) } : {}), ...more }, timeout: 15000 }, (res) => { let s = ""; res.setEncoding("utf8"); res.on("data", (d) => { if (s.length < 40000) s += d; }); res.on("end", () => ok(`${res.statusCode} ${res.statusMessage}\ncontent-type: ${res.headers["content-type"] || "-"}${res.headers.location ? "\nlocation: " + res.headers.location : ""}${res.headers["set-cookie"] ? "\nset-cookie: " + res.headers["set-cookie"].join("; ") : ""}\n\n${s.slice(0, 8000)}`)); }); r.on("timeout", () => r.destroy(new Error("sem resposta em 15 s"))); r.on("error", no); r.end(body || undefined); });
     return one("127.0.0.1").catch((e) => (e.code === "ECONNREFUSED" ? one("::1") : Promise.reject(e))).catch((e) => { throw new Error(`O servidor não respondeu: ${e.code || e.message}`); });
   }

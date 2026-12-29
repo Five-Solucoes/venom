@@ -9,7 +9,7 @@ const { AsyncLocalStorage } = require("node:async_hooks");
 const cloud = require("./cloud.js");
 const project = require("./project.js");
 const others = require("./providers.js"), { Setup, paths } = require("./setup.js"); paths();
-const { Store } = require("./store.js");
+const { Store, cut } = require("./store.js"), segredo = require("./segredo.js");
 const { Terminals } = require("./terminal.js");
 const { Usage, goMeters, nameOf } = require("./usage.js");
 const { Projects } = require("./projects.js");
@@ -144,7 +144,7 @@ function jsOk(code) {
 
 // Erro em JSON vira só a mensagem.
 const plain = (e) => { const m = /\{[\s\S]*\}/.exec(e || ""); try { const j = JSON.parse(m[0]); return j.error?.message || j.message || e; } catch { return e || "Erro do modelo."; } };
-const AGENT = (test) => `\n\n[Como trabalhar]\nVocê é um agente e resolve a tarefa até o fim. O conteúdo dos arquivos citados acima está completo e atual: não leia de novo. Cada resposta sua é lenta, então use poucos passos: leia de uma vez os outros arquivos necessários e junte as mudanças. Não use git, não liste pastas e não rode comandos para testar coisas básicas da linguagem.${cfg().get("approval") === "agent" ? " Comandos de teste rodam em uma cópia descartável do projeto: o que eles gravarem some depois, e mudanças de verdade só com edit e write. O Venom já cria essa cópia: rode só o comando de teste, sem mktemp nem cp. Servidores de teste precisam se encerrar sozinhos." : ""} Mude só o que o pedido exige e siga o estilo do código.${test ? ` O comando "${test}" roda sozinho depois da sua alteração.` : ""} Para subir um servidor use a ferramenta terminal e fale com ele pela ação http, que aceita cabeçalhos e corpo, em vez de curl; confira com ela e pare o que você abriu, a menos que o pedido seja deixar rodando. No fim, diga em uma ou duas frases o que mudou.`;
+const AGENT = (test) => `\n\n[Como trabalhar]\nVocê é um agente e resolve a tarefa até o fim. O conteúdo dos arquivos citados acima está completo e atual: não leia de novo. Cada resposta sua é lenta, então use poucos passos: leia de uma vez os outros arquivos necessários e junte as mudanças. Não use git, não liste pastas e não rode comandos para testar coisas básicas da linguagem.${cfg().get("approval") === "agent" ? " Comandos de teste rodam em uma cópia descartável do projeto: o que eles gravarem some depois, e mudanças de verdade só com edit e write. O Venom já cria essa cópia: rode só o comando de teste, sem mktemp nem cp. Servidores de teste precisam se encerrar sozinhos." : ""} Mude só o que o pedido exige e siga o estilo do código.${test ? ` O comando "${test}" roda sozinho depois da sua alteração.` : ""} Para ler um site ou uma documentação use a ferramenta web, nunca curl. Para subir um servidor use a ferramenta terminal e fale com ele pela ação http, que aceita cabeçalhos e corpo, em vez de curl; confira com ela e pare o que você abriu, a menos que o pedido seja deixar rodando. No fim, diga em uma ou duas frases o que mudou.`;
 const atEnd = () => ["review", "agent"].includes(cfg().get("approval"));
 let piN = 0;
 // Apaga pastas temporárias de agentes de dias anteriores.
@@ -182,7 +182,7 @@ class Agent {
     const { cli, node } = findPi(), out = mcp ? mcp.tools().slice(0, this.ids.cloud ? 40 : 10) : [], outFile = path.join(dir, "ferramentas.json"); this.mcpStamp = mcp?.stamp; fs.writeFileSync(outFile, JSON.stringify(out)); // o modelo local se perde com listas longas
     const able = skills.list(cwd).filter((x) => x.from !== "pronta" && x.about).slice(0, 40);
     const args = [cli, "--mode", "rpc", "--offline", "--session-dir", path.join(this.ctx.globalStorageUri.fsPath, "sessoes"), "--no-approve", "-ne", "-e", path.join(this.ctx.extensionPath, "guard.ts"), "-ns", "-np",
-      "--tools", ["read,bash,edit,write,terminal,page,ask_user,explore,search,submit_plan,plan_step", ...(able.length ? ["skill"] : []), ...out.map((t) => t.tag)].join(","), "--provider", from, "--model", main,
+      "--tools", ["read,bash,edit,write,terminal,page,web,ask_user,explore,search,submit_plan,plan_step", ...(able.length ? ["skill"] : []), ...out.map((t) => t.tag)].join(","), "--provider", from, "--model", main,
       "--append-system-prompt", (process.platform === "win32" ? "O computador é Windows, e a ferramenta bash usa o Git Bash: comandos Unix funcionam, comandos do cmd e do PowerShell não. " : "") + "Para ver um arquivo use a ferramenta read, não cat. Confira os nomes com ls antes de abrir; não invente nomes. Responda sempre em português do Brasil, de forma curta. Leia o arquivo antes de editar. Nunca diga que algo funciona sem ter testado. Se uma ação for recusada ou bloqueada, pare e avise. Você pode ler outros projetos do computador: use read, ls, find ou grep com o caminho completo e barra normal, e o Venom pergunta ao usuário uma vez. Não peça para ele copiar ou colar arquivos. Fora do projeto aberto você só lê."];
     if (able.length) args.push("--append-system-prompt", `Skills disponíveis. Se uma servir para a tarefa, leia as instruções com a ferramenta skill antes de começar:\n${able.map((x) => `- ${x.name}: ${x.about}`).join("\n")}`);
     args.push("-nc"); const rules = project.rules(cwd); if (rules) args.push("--append-system-prompt", `Regras deste projeto, definidas pelo usuário. Siga em todas as tarefas:\n${rules}`); // -nc: o Venom entrega as regras, sem repetir
@@ -258,7 +258,7 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
   onUi(m) {
     if (m.method === "input" && /^venom:/.test(m.title)) {
       let p = {}; try { p = JSON.parse(m.placeholder); } catch {}
-      const kind = m.title.slice(6), run = { mcp: () => mcp.call(String(p.tag), p.args), terminal: () => this.terms.run(p, folder()), page: () => this.page.run(p).then((t) => this.critic(t)), before: () => { this.remember(p.path); return "ok"; }, ask: () => this.askUser(p), explore: () => this.explore(p), search: () => this.search(p.query), skill: () => skills.find(folder(), p.name)?.body || "ERRO: esta skill não existe", plan: async () => { this.planned = p; this.sent = (this.sent || 0) + 1; if (this.sent > 2) return "Plano entregue ao usuário. Pare aqui, sem escrever mais nada."; const l = p.steps || []; return `Recebi ${l.length} etapa(s):\n${l.map((x, i) => `${i + 1}. ${String(x.text || x).slice(0, 160)}${x.files?.length ? ` [${x.files.join(", ")}]` : ""}`).join("\n")}\nConfira com o resumo. Se faltou alguma mudança, chame submit_plan de novo com TODAS as etapas, cada uma em um item separado da lista. Se está completo, responda só "Plano pronto." e pare.`; }, step: async () => { this.post({ t: "planstep", n: Number(p.step), v: p.status === "done" ? "done" : "doing" }); return "ok"; } }[kind];
+      const kind = m.title.slice(6), run = { mcp: () => mcp.call(String(p.tag), p.args), terminal: () => this.terms.run(p, folder()), page: () => this.page.run(p).then((t) => this.critic(t)), web: () => require("./web.js").read(p, { cited: [this.goal, ...(this.later || [])].join("\n"), secret: (u) => { let d = u; try { d = decodeURIComponent(u); } catch {} return [u, d].some((x) => cloud.scrub(x, [...(this.kept || []), ...cloud.envValues([folder(), ...this.reach])]).n > 0); } }), before: () => { this.remember(p.path); return "ok"; }, ask: () => this.askUser(p), explore: () => this.explore(p), search: () => this.search(p.query), skill: () => skills.find(folder(), p.name)?.body || "ERRO: esta skill não existe", plan: async () => { this.planned = p; this.sent = (this.sent || 0) + 1; if (this.sent > 2) return "Plano entregue ao usuário. Pare aqui, sem escrever mais nada."; const l = p.steps || []; return `Recebi ${l.length} etapa(s):\n${l.map((x, i) => `${i + 1}. ${String(x.text || x).slice(0, 160)}${x.files?.length ? ` [${x.files.join(", ")}]` : ""}`).join("\n")}\nConfira com o resumo. Se faltou alguma mudança, chame submit_plan de novo com TODAS as etapas, cada uma em um item separado da lista. Se está completo, responda só "Plano pronto." e pare.`; }, step: async () => { this.post({ t: "planstep", n: Number(p.step), v: p.status === "done" ? "done" : "doing" }); return "ok"; } }[kind];
       return void Promise.resolve(run ? run() : "ERRO: pedido desconhecido").catch((e) => "ERRO: " + e.message).then((value) => this.send({ type: "extension_ui_response", id: m.id, value }));
     }
     if (m.method !== "confirm") { if (["select", "input", "editor"].includes(m.method)) this.send({ type: "extension_ui_response", id: m.id, cancelled: true }); return; }
@@ -317,7 +317,7 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
   async gemini(cwd) {
     this.bridge?.stop(); this.bridge = null; this.cloudOk = false; this.sessionCloud = false;
     const m = cfg().get("cloudModel"); if (!m || !(await cloudOn(this.ctx))) return {};
-    this.bridge = new cloud.Bridge({ extra: () => extras(this.ctx), key: () => this.ctx.secrets.get("venom.gemini"), model: () => m, root: () => [cwd, ...this.reach], allowed: () => this.cloudOk, note: (v) => this.post({ t: "note", v }), status: (v) => this.quiet || this.post({ t: "status", v }), used: (x) => this.usage?.add(x), log: (v) => { try { const f = path.join(this.ctx.globalStorageUri.fsPath, "gemini.log"); if (fs.existsSync(f) && fs.statSync(f).size > 200000) fs.writeFileSync(f, ""); fs.appendFileSync(f, `${new Date().toISOString()} ${v}\n`); } catch {} } }); // só horários e códigos, nunca o conteúdo
+    this.bridge = new cloud.Bridge({ extra: () => extras(this.ctx), key: () => this.ctx.secrets.get("venom.gemini"), model: () => m, root: () => [cwd, ...this.reach], hide: () => this.kept || [], allowed: () => this.cloudOk, note: (v) => this.post({ t: "note", v }), status: (v) => this.quiet || this.post({ t: "status", v }), used: (x) => this.usage?.add(x), log: (v) => { try { const f = path.join(this.ctx.globalStorageUri.fsPath, "gemini.log"); if (fs.existsSync(f) && fs.statSync(f).size > 200000) fs.writeFileSync(f, ""); fs.appendFileSync(f, `${new Date().toISOString()} ${v}\n`); } catch {} } }); // só horários e códigos, nunca o conteúdo
     const baseUrl = await this.bridge.start(); this.ids.cloud = m; this.names.cloud = m;
     return { "venom-gemini": { baseUrl, api: "google-generative-ai", apiKey: "local", models: [m, "venom-rapido"].map((id) => ({ id, name: id, contextWindow: 100000, maxTokens: 32768 })) } };
   }
@@ -379,7 +379,7 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
   report(text, miss) {
     const ch = this.changes();
     if (ch.length) { const id = "c" + ++this.n; (this.undo ??= new Map()).set(id, ch); this.post({ t: "changed", id, review: atEnd(), files: ch.map((x) => ({ file: x.file, name: relOf(x.file), add: x.d.add, del: x.d.del })) }); }
-    else if (!this.mode && cfg().get("approval") !== "readOnly" && !/^\s*\/(revisar|explicar)\b|\b(o que|quais|qual|diga|resum\w+|expli\w+|list\w+|mudou|mudaram|mudancas?)\b/.test(low(text)) && !this.lastError && !/J[ÁA] FEITO/i.test(this.lastText) && /\b(cri\w+|troqu\w+|mud\w+|corrij\w+|adicion\w+|remov\w+|refa\w+|alter\w+|implement\w+)\b/.test(low(text)) && !/\b(nao|sem)\s+(alter|mud|mex|modific|edit|toc)\w+/.test(low(text)) && !/\bterminal\b/.test(low(text))) this.post({ t: "note", bad: true, v: "Nenhum arquivo foi alterado, mesmo que o texto diga o contrário." });
+    else if (!this.mode && !this.again && cfg().get("approval") !== "readOnly" && !/^\s*\/(revisar|explicar)\b|\b(o que|quais|qual|diga|resum\w+|expli\w+|list\w+|mudou|mudaram|mudancas?)\b/.test(low(text)) && !this.lastError && !/J[ÁA] FEITO/i.test(this.lastText) && /\b(cri\w+|troqu\w+|mud\w+|corrij\w+|adicion\w+|remov\w+|refa\w+|alter\w+|implement\w+)\b/.test(low(text)) && !/\b(nao|sem)\s+(alter|mud|mex|modific|edit|toc)\w+/.test(low(text)) && !/\bterminal\b/.test(low(text))) this.post({ t: "note", bad: true, v: "Nenhum arquivo foi alterado, mesmo que o texto diga o contrário." });
     if (miss.length) this.post({ t: "note", bad: true, v: `Ainda parece faltar:\n${miss.map((x) => "• " + x).join("\n")}` });
   }
   // Faz a troca exata se houver um único arquivo JS citado, um único lugar possível e o resultado continuar válido.
@@ -443,7 +443,7 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
   }
   // Um pedido completo: escolhe o modelo, executa e, se o rápido falhar, repete uma vez no forte.
   async task(text, extra = "", force, fresh, more) {
-    await this.start(); this.stopped = false; this.added = []; this.goal = text; this.later = []; this.seenPics = new Set(); if (!this.taught && look.fits(text, folder())) { this.taught = true; extra += `\n\n[Guia de interface. Siga em toda tela que criar ou mudar.]\n${look.GUIDE}`; } extra += await this.lookOutside(text); if (this.stopped) return { aborted: true };
+    await this.start(); this.stopped = false; this.again = !!more; this.added = []; this.goal = text; this.later = []; this.seenPics = new Set(); if (!this.taught && look.fits(text, folder())) { this.taught = true; extra += `\n\n[Guia de interface. Siga em toda tela que criar ou mudar.]\n${look.GUIDE}`; } extra += await this.lookOutside(text); if (this.stopped) return { aborted: true };
     if (!force) { const d = this.direct(text); if (d) return d; }
     this.post({ t: "status", v: "Preparando…" });
     const r = force ? { tier: force } : cfg().get("routing") === "auto" && this.sessionCloud && this.ids.cloud ? { tier: "cloud", auto: true } : await route(text);
@@ -456,9 +456,9 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
     await this.use(tier); this.cloudOk = tier === "cloud";
     if (this.ids.strong || this.ids.cloud) this.post({ t: "note", v: `Usando ${await this.tierLabel(tier)}${r.why ? ": " + r.why : ""}.` });
     this.post({ t: "status", v: tier === "strong" ? "Lendo o pedido (pode levar alguns minutos)…" : "Lendo o pedido…" });
-    const keep = more && tier === "cloud" && this.sessionCloud && this.before; if (!keep) extra += await this.mentions(text, tier);
-    this.olds = new Map(); if (!keep) this.before = new Map();
-    let out = await this.step(keep ? "Continue a tarefa de onde parou. Não refaça o que já está pronto." : text + extra + (tier === "cloud" ? AGENT(this.ctx.workspaceState.get("testCommand")) : ""), keep ? false : fresh);
+    const keep = more && tier === "cloud" && this.sessionCloud, back = keep && !this.before; if (!keep) extra += await this.mentions(text, tier);
+    this.olds = new Map(); if (!keep || back) this.before = new Map();
+    let out = await this.step(back ? `O Venom fechou no meio desta tarefa, e os terminais que você abriu foram encerrados. O pedido era:\n${text}\n\nVeja como os arquivos estão agora e continue de onde parou. Não refaça o que já está pronto.` : keep ? "Continue a tarefa de onde parou. Não refaça o que já está pronto." : text + extra + (tier === "cloud" ? AGENT(this.ctx.workspaceState.get("testCommand")) : ""), keep ? false : fresh);
     const up = (this.ids.strong || this.ids.cloud) && !force && cfg().get("routing") === "auto", broke = () => !out.aborted && !this.stopped && (out.error || out.edit === "fail" || (fresh && out.edit === undefined && !out.done));
     let miss = [];
     if (out.done && this.ids.fast && !(await this.proven(text).catch(() => false))) {
@@ -602,6 +602,7 @@ async function missing(request, diff, signal) {
   return JSON.parse(r.message.content).itens.filter((i) => /^\W*nenhuma\W*$/i.test(i.linha_que_prova) && !i.feito).map((i) => i.exigencia.trim());
 }
 
+let closing = false;
 class ChatView {
   constructor(ctx, root) { this.home = root; ctx = this.ctx = scoped(ctx, root || opened()); this.queue = []; this.views = new Set(); this.cards = new Map(); this.docs = DOCS; this.agent = new Agent(ctx, (m) => this.post(m));
     this.terms = this.agent.terms = new Terminals(() => this.post({ t: "terms", v: this.terms.list() }));
@@ -617,13 +618,13 @@ class ChatView {
   // Liga uma tela a esta conversa: manda o histórico e o que ainda espera resposta.
   attach(w) {
     this.views.add(w); const q = this.queue; this.queue = []; const say = (m) => w.postMessage(m); say({ t: "model", name: cfg().get("model"), ctx: cfg().get("contextWindow"), mode: cfg().get("approval") }); this.config();
-    if (this.store?.cur) say({ t: "replay", v: this.store.cur.events, points: this.store.points.map((p) => p.turn), busy: this.running }); else { say({ t: "clear", quiet: true }); q.forEach(say); }
+    if (this.store?.cur) say({ t: "replay", v: this.store.cur.events, points: this.store.points.map((p) => p.turn), busy: this.running, half: this.half() }); else { say({ t: "clear", quiet: true }); q.forEach(say); }
     if (this.home) say({ t: "file", v: "" }); else this.file(); if (this.pend?.length) this.pend.forEach(say); if (this.store?.cur) this.cards.forEach(say); say({ t: "terms", v: this.terms.list() });
   }
   detach(w) { this.views.delete(w); }
   // Abre uma conversa salva, com a memória do agente.
   load(id) { if (this.running) throw new Error("Espere a tarefa terminar ou clique em Parar."); const c = this.store.open(id); this.agent.kill(); if (this.agent.session !== c.session) { this.agent.lent = []; this.agent.httpOk = false; this.agent.passed = []; this.agent.taught = false; } this.agent.session = c.session; this.ctx.workspaceState.update("conversa", id); this.replay(); }
-  replay() { const c = this.store?.cur; this.post({ t: "replay", v: c?.events || [], points: (this.store?.points || []).map((p) => p.turn) }); }
+  replay() { const c = this.store?.cur; this.post({ t: "replay", v: c?.events || [], points: (this.store?.points || []).map((p) => p.turn), half: this.half() }); }
   // Volta os arquivos para antes de um pedido. Restaurar também vira um ponto, então dá para desfazer.
   async rollback(turn) {
     if (this.running) throw new Error("Espere a tarefa terminar ou clique em Parar.");
@@ -655,7 +656,22 @@ class ChatView {
   // Todo pedido passa por aqui: abre a conversa, marca o ponto e mostra a mensagem.
   async open(text) {
     const root = folder(); if (root && this.store?.root !== root) this.store = new Store(this.ctx.globalStorageUri.fsPath, root);
-    if (this.store && !this.store.cur) { this.store.begin(text); await this.ctx.workspaceState.update("conversa", this.store.cur.id); } this.turn = this.mark(); this.post({ t: "busy", v: true }); this.post({ t: "user", v: text, turn: this.turn });
+    if (this.store && !this.store.cur) { this.store.begin(text); await this.ctx.workspaceState.update("conversa", this.store.cur.id); } this.turn = this.mark(); this.post({ t: "busy", v: true }); this.post({ t: "user", v: text, turn: this.turn }); this.store?.started(text);
+  }
+  // Tarefa que ficou pela metade porque o Venom fechou.
+  // Espera a outra janela terminar e mostra o que ela fez.
+  follow() { clearTimeout(this.ft); const id = this.store?.cur?.id; if (!id) return; this.ft = setTimeout(() => { if (this.running || this.store?.cur?.id !== id || !this.views.size) return; if (this.store.elsewhere()) return this.follow(); this.store.fresh(); this.agent.kill(); this.agent.session = this.store.cur.session; this.replay(); }, 3000); this.ft.unref?.(); }
+  half() { if (!this.running && this.store?.elsewhere()) { this.follow(); return { t: "half", other: true }; } return !this.running && cut(this.store?.cur) ? { t: "half", v: this.store.cur.run.v } : null; }
+  // Senha digitada no pedido: pergunta antes de qualquer coisa sair do computador. Devolve false se o usuário desistiu.
+  async guardSecrets(m) {
+    if (!cfg().get("secrets.ask") || !(await cloudOn(this.ctx))) return true; const found = segredo.find(m.v); if (!found.length) return true; const root = folder(), can = !!root && vscode.workspace.isTrusted, had = can ? segredo.known(root, found) : [];
+    const news = found.filter((x) => !had.some((y) => y.value === x.value)), swap = (l, say) => { m.v = segredo.hide(m.v, l, say); this.agent.kept = [...new Set([...(this.agent.kept || []), ...l.map((x) => x.value)])]; };
+    const use = (l) => { swap(l, (x) => `[valor guardado no .env como ${x.name}]`); m.safe = `\n\n[Os valores sensíveis deste pedido estão no .env da raiz do projeto: ${l.map((x) => x.name).join(", ")}. Você não vê o valor e não deve pedir, abrir o .env nem escrever o valor em arquivo, comando ou log. No código, leia pela variável de ambiente e carregue o .env no próprio programa (dotenv no Node, python-dotenv no Python).]`; };
+    if (!news.length) { use(had); this.post({ t: "note", v: `Não mandei a senha: ela já está no .env como ${had.map((x) => x.name).join(", ")}.` }); return true; }
+    const id = "s" + crypto.randomBytes(5).toString("hex"), v = await new Promise((ok) => { this.secretAsk = { id, ok }; this.post({ t: "secret", id, v: news.map((x) => ({ name: x.name, mask: segredo.mask(x.value) })), can }); }); this.secretAsk = null; this.post({ t: "secretdone", id });
+    if (v === "back") return false; if (v === "send") { if (had.length) use(had); return true; }
+    if (v === "save" && can) { const from = this.source?.(root), out = segredo.save(from || root, news); if (from) segredo.save(root, news); use([...had, ...out]); this.post({ t: "note", v: `Guardei no .env como ${out.map((x) => x.name).join(", ")}. O valor não foi enviado.` }); return true; }
+    if (had.length) use(had); swap(news, () => "[senha retirada]"); m.safe = (m.safe || "") + "\n\n[O usuário escreveu uma senha e escolheu não enviar. Não peça o valor. Se precisar dela, leia de uma variável de ambiente e diga ao usuário qual nome colocar no .env.]"; this.post({ t: "note", v: "Enviei o pedido sem a senha." }); return true;
   }
   async history() {
     if (!this.store) throw new Error("Abra uma pasta de projeto primeiro."); this.store.save(); const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "agora" : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.round(m / 60)} h` : `há ${Math.round(m / 1440)} d`; };
@@ -666,7 +682,8 @@ class ChatView {
     q.onDidHide(() => q.dispose()); q.show();
   }
   post(m) {
-    this.store?.add(m); if (["approve", "cloud", "questions"].includes(m.t)) this.cards.set(m.id, m); else if (m.t === "answered" || (m.t === "busy" && !m.v)) this.cards.clear();
+    if (m.t === "busy" && !m.v && !closing) this.store?.ended(); // ao fechar o Venom a marca fica, para continuar depois
+    this.store?.add(m); if (["approve", "cloud", "questions", "secret"].includes(m.t)) this.cards.set(m.id, m); else if (m.t === "answered" || (m.t === "busy" && !m.v)) this.cards.clear();
     // Alterações esperando Manter ou Desfazer continuam na tela ao trocar de conversa.
     if (m.t === "changed") (this.pend ??= []).push(m); else if (m.t === "undone" && !m.error) this.pend = this.pend?.filter((x) => x.id !== m.id); else if (m.t === "clear" || m.t === "restored") this.pend = [];
     if (this.views.size) this.views.forEach((w) => w.postMessage(m)); else if (!this.store?.cur) this.queue.push(m); this.onpost?.(m); if (m.t === "busy" && m.v) this.began ||= Date.now(); const call = avisos.says(m, this.began); if (m.t === "busy" && !m.v) this.began = 0; if (call && !this.told) this.oncall?.(call);
@@ -683,26 +700,35 @@ class ChatView {
     this.view = view; const w = view.webview; this.page(w); w.onDidReceiveMessage((m) => (m.t === "ready" ? Promise.resolve(this.attach(w)) : this.on(m)).catch((e) => this.post({ t: "fail", v: e.message }))); view.onDidDispose(() => this.detach(w));
   }
   async on(m) {
-    if (["answer", "cloud", "questions"].includes(m.t)) this.cards.delete(m.id);
+    if (["answer", "cloud", "questions", "secret"].includes(m.t)) this.cards.delete(m.id);
+    if (m.t === "secret") return void (this.secretAsk?.id === m.id && this.secretAsk.ok(["save", "drop", "send", "back"].includes(m.v) ? m.v : "back"));
+    if (m.t === "stop" && this.secretAsk) return void this.secretAsk.ok("back");
+    if (m.t === "letgo") return void this.store?.ended();
+    if (["send", "plan", "steer", "replan"].includes(m.t) && !m.more && !this.told && !(m.t !== "steer" && this.running)) {
+      if (!this.running && this.store?.elsewhere()) { this.post({ t: "back", v: m.v }); this.post({ t: "busy", v: false, stopped: true }); return void this.post({ t: "half", other: true }); }
+      if (!this.running && this.store?.cur) { const n = this.store.cur.events.length, at = this.store.cur.at, d = this.store.peek(); if (d && d.at > at && d.events.length > n) { this.store.fresh(); this.agent.kill(); this.agent.session = this.store.cur.session; this.replay(); this.post({ t: "busy", v: true }); } }
+      const was = this.running, text = m.v; if (!was) this.running = true; let ok = false; try { ok = await this.guardSecrets(m); } finally { if (!was) this.running = false; }
+      if (!ok) { this.post({ t: "back", v: text, mid: was }); if (!was) this.post({ t: "busy", v: false, stopped: true }); return; }
+    }
     if (m.t === "kept") { this.pend = []; }
     else if (m.t === "send") {
-      if (this.running) return void this.post({ t: "queued", v: m.v }); this.running = true; await this.open(m.more ? "Continuar de onde parou" : m.v);
+      if (this.running) return void this.post({ t: "queued", v: m.v }); this.running = true; await this.open(m.more ? "Continuar de onde parou" : m.v); if (m.more) this.store?.started(m.v);
       const note = this.moved ? `\n\n[Aviso: o usuário restaurou estes arquivos para uma versão anterior. Leia de novo antes de mudar: ${this.moved.join(", ")}]` : ""; this.moved = null;
-      this.usage.begin(m.v); let r; try { const seen = await this.look(m), sk = skills.called(folder(), m.v); r = await this.agent.task(m.v, (m.ctx ? context() : "") + note + seen + (sk ? skills.hint(sk) : ""), m.force, undefined, m.more); } finally { this.running = false; this.finishUsage(); this.store?.save(); }
+      this.usage.begin(m.v); let r; try { const seen = await this.look(m), sk = skills.called(folder(), m.v); r = await this.agent.task(m.v, (m.ctx ? context() : "") + note + (m.safe || "") + seen + (sk ? skills.hint(sk) : ""), m.force, undefined, m.more); } finally { this.running = false; this.finishUsage(); this.store?.save(); }
       this.post({ t: "busy", v: false, stopped: !!r.aborted, failed: !!r.error });
       if (!r.aborted && (this.agent.tier === "fast" || r.error)) this.post({ t: "retry", v: m.v, strong: !!this.agent.ids.strong && this.agent.tier !== "strong", cloud: !!this.agent.ids.cloud && this.agent.tier !== "cloud", more: !!r.error && this.agent.tier === "cloud" });
     }
-    else if (m.t === "steer") { const ok = await this.agent.steer(m.v).catch(() => false); this.post(ok ? { t: "steer", v: m.v } : { t: "queued", v: m.v, first: true }); }
+    else if (m.t === "steer") { const ok = await this.agent.steer(m.v + (m.safe || "")).catch(() => false); this.post(ok ? { t: "steer", v: m.v } : { t: "queued", v: m.v, first: true }); }
     else if (m.t === "openUsage") this.openUsage();
     else if (/^(commit|bring)/.test(m.t)) await this.versions(m);
     else if (m.t === "openShot") { if (/^f\w+\.jpg$/.test(m.v)) await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(path.join(this.shots, m.v)), { preview: true }); }
     else if (m.t === "rollback") await this.rollback(m.turn);
     else if (m.t === "term") { if (m.act === "stop") await this.terms.stop(m.id); else this.terms.all.get(m.id)?.term.show(); }
-    else if (m.t === "plan") { if (this.running) return void this.post({ t: "queued", v: m.v }); this.running = true; this.usage.begin(m.v); try { await this.open(m.v); const sk = skills.called(folder(), m.v); await this.plan(m.v, (await this.look(m)) + (sk ? skills.hint(sk) : "")); } finally { this.running = false; this.finishUsage(); this.store?.save(); } }
+    else if (m.t === "plan") { if (this.running) return void this.post({ t: "queued", v: m.v }); this.running = true; this.usage.begin(m.v); try { await this.open(m.v); const sk = skills.called(folder(), m.v); await this.plan(m.v, (m.safe || "") + (await this.look(m)) + (sk ? skills.hint(sk) : "")); } finally { this.running = false; this.finishUsage(); this.store?.save(); } }
     else if (m.t === "questions") { if (this.agent.asked?.id === m.id) this.agent.asked.ok(m.v.map((x) => String(x).slice(0, 1000))); }
     else if (m.t === "replan" || m.t === "runplan") {
       if (this.running) return; this.running = true; this.usage.begin(m.t === "replan" ? "Ajustar o plano" : m.title); await this.open(m.t === "replan" ? m.v : `Executar o plano: ${m.title}`);
-      try { if (m.t === "replan") { const r = await this.agent.research(m.v, "", true); this.showPlan(m.goal, r || { error: "sem nuvem" }); } else await this.runPlan(m.goal, m.title, m.steps); } finally { this.running = false; this.finishUsage(); this.store?.save(); }
+      try { if (m.t === "replan") { const r = await this.agent.research(m.v, m.safe || "", true); this.showPlan(m.goal, r || { error: "sem nuvem" }); } else await this.runPlan(m.goal, m.title, m.steps); } finally { this.running = false; this.finishUsage(); this.store?.save(); }
     }
     else if (m.t === "steps") { if (this.running) return; this.running = true; this.usage.begin(m.goal); try { await this.runSteps(m.goal, m.steps); } finally { this.running = false; this.finishUsage(); this.store?.save(); } }
     else if (m.t === "stop") { this.cancel = true; this.planning?.abort(); await this.agent.stop(); }
@@ -953,7 +979,7 @@ const start = (ctx) => {
     vscode.workspace.onDidChangeConfiguration((e) => { if (!e.affectsConfiguration("venom") || e.affectsConfiguration("venom.autocomplete")) return; const hard = ["ollamaUrl", "model", "strongModel", "cloudModel", "contextWindow", "thinking", "approval", "piPath", "commands.block"].some((k) => e.affectsConfiguration("venom." + k)); for (const c of hub.all()) hard ? c.renew() : c.config(); }),
     { dispose: () => { for (const c of hub.all()) { c.agent.kill(); c.agent.page.close(); c.terms.dispose(); c.store?.save(); } } });
   const pj = (chat.projects = new Projects(ctx, chat, folder, ollama, cfg)); try { pj.touch(); } catch {} later(8000, () => sweep(ctx));
-  hub = new Hub({ ctx, main: chat, projects: pj, DOCS, lineDiff, walk: project.walk, trash: (f) => trash(f, ctx.globalStorageUri.fsPath), make: (root) => { const c = new ChatView(ctx, root); c.projects = pj; return c; } }); // Precisa de você ou terminou: aviso do Windows se o Venom não está na frente; aviso na janela se você está em outra conversa.
+  hub = new Hub({ ctx, main: chat, projects: pj, DOCS, lineDiff, walk: project.walk, trash: (f) => trash(f, ctx.globalStorageUri.fsPath), make: (root) => { const c = new ChatView(ctx, root); c.projects = pj; c.source = (r) => pj.origin(r)?.of; return c; } }); chat.source = (r) => pj.origin(r)?.of; // Precisa de você ou terminou: aviso do Windows se o Venom não está na frente; aviso na janela se você está em outra conversa.
   const calls = new Map(), callFrom = (c) => { c.oncall = (x) => { if (cfg().get("notify") === false) return; const last = c.lastCall; c.lastCall = { at: Date.now(), ask: x.ask }; if (!x.ask && last?.ask && Date.now() - last.at < 3000) return; clearTimeout(c.callT); c.callT = setTimeout(() => {
     if (x.ask && !c.running && !c.cards.size && !/plano/i.test(x.text)) return; const chatOf = { root: c.root || c.run(() => folder()), id: c.store?.cur?.id }, name = c.store?.cur?.title || "Venom", see = () => (chatOf.root && chatOf.id ? hub.openChat(chatOf) : hub.show()), onScreen = (hub.panel?.visible && hub.active === c) || (c === chat && chat.view?.visible);
     if (vscode.window.state.focused) { if (!onScreen) vscode.window.showInformationMessage(`${name}: ${avisos.clean(x.text, 160)}`, "Ver").then((y) => y && see()).then(undefined, () => {}); return; }
@@ -1006,4 +1032,4 @@ const start = (ctx) => {
   if (cfg().get("openOnStart") && ctx.globalState.get("preparado") && !ctx.workspaceState.get("opened")) { ctx.workspaceState.update("opened", true); focus().catch(() => {}); }
   return { chat };
 };
-let shut; exports.deactivate = () => shut?.();
+let shut; exports.deactivate = () => { closing = true; return shut?.(); };

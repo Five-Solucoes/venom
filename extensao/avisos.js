@@ -29,6 +29,7 @@ function says(m, since) {
   if (m.t === "approve") return { ask: true, text: m.kind === "folder" ? "Quer ler outro projeto. Permitir?" : m.kind === "command" ? `Quer rodar: ${m.command || ""}` : m.kind === "write" || m.kind === "edit" ? `Quer alterar ${m.path || "um arquivo"}` : m.kind === "mcp" ? `Quer usar ${m.title || "uma ferramenta"}` : "Precisa da sua aprovação" };
   if (m.t === "questions") return { ask: true, text: m.v?.[0]?.q || "Tem uma pergunta para você" };
   if (m.t === "cloud") return { ask: true, text: "Precisa da sua permissão para usar a nuvem" };
+  if (m.t === "secret") return { ask: true, text: "Tem uma senha no pedido. O que fazer com ela?" };
   if (m.t === "plan") return { ask: true, text: "O plano está pronto para você ver" };
   if (m.t === "busy" && !m.v && !m.stopped && since && Date.now() - since > 15000) return { text: m.failed ? "Parou por causa de um erro" : "Terminou a tarefa" };
   return null;

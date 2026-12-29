@@ -1,7 +1,7 @@
 "use strict";
 // Tela de agentes: uma janela só. Projetos e conversas à esquerda, a conversa no centro, as alterações à direita. Várias conversas rodam ao mesmo tempo.
 const vscode = require("vscode"), fs = require("node:fs"), path = require("node:path");
-const { Store } = require("./store.js"), { SECRET } = require("./project.js");
+const { Store, cut } = require("./store.js"), { SECRET } = require("./project.js");
 const same = (a, b) => (process.platform === "win32" ? a?.toLowerCase() === b?.toLowerCase() : a === b);
 const LEFT = `<aside id="left"><div class="top"><button id="newchat" class="row"></button><button id="addproj" class="row"></button><button id="autos" class="row"></button></div><div id="findbar"><input id="find" type="search" placeholder="Buscar conversa" aria-label="Buscar conversa"><button id="filter" class="flat" aria-haspopup="menu"></button></div><nav id="tree" aria-label="Projetos e conversas"></nav><div class="foot"><div id="newver"></div><button id="conf" class="row"></button><button id="usage" class="row"></button><button id="editor" class="row"></button></div></aside><header id="title"><button id="hideleft" class="flat"></button><span id="tname"></span><span id="tproj"></span><span class="gap"></span><button id="hideright" class="flat"></button></header>`;
 const RIGHT = `<aside id="right"><nav id="tabs" role="tablist"></nav><div id="pane"><div id="cform"></div><div id="view"></div><div id="files"></div><div id="acts"></div><div id="links"></div></div></aside>`;
@@ -22,7 +22,7 @@ class Hub {
   async openChat(x) { if (this.panel && this.active) { this.panel.reveal(); return this.chat(x.root, x.id); } this.want = x; await this.show(); }
   heard(c, m) {
     if (m.t === "busy" && !m.v && (c !== this.active || !this.panel?.visible) && c.store?.cur) this.setId("naoLidas", c.store.cur.id, true);
-    if (["busy", "approve", "cloud", "questions", "answered", "user", "clear"].includes(m.t)) this.draw(); if (c === this.active && ["tooldone", "busy", "undone", "restored", "note", "commitDone", "commitGone"].includes(m.t)) this.right(); if (m.t === "titled") this.draw();
+    if (["busy", "approve", "cloud", "questions", "answered", "user", "clear", "secret", "secretdone"].includes(m.t)) this.draw(); if (c === this.active && ["tooldone", "busy", "undone", "restored", "note", "commitDone", "commitGone"].includes(m.t)) this.right(); if (m.t === "titled") this.draw();
     // O que você deixou na fila de uma conversa que não está na tela segue quando ela termina.
     if (m.t === "busy" && !m.v && !c.views.size && c.parked?.length && !m.stopped && !m.failed) setTimeout(() => { if (!c.running && !c.views.size && c.parked?.length) { const x = c.parked.shift(); this.send(c, { ...x.job, v: x.v }); } }, 50);
   }
@@ -51,7 +51,7 @@ class Hub {
   _draw() {
     if (!this.panel) return; const live = (root) => this.list.filter((c) => same(c.root, root));
     const away = this.ids("arquivadas"), news = this.ids("naoLidas"), v = this.projects().map((p) => {
-      const mine = live(p.root), saved = new Store(this.pj.base, p.root).list().slice(0, 200).map((x) => { const c = mine.find((y) => y.store?.cur?.id === x.id); return { id: x.id, title: x.title, at: x.at, state: c ? this.state(c) : news.has(x.id) ? "done" : "", away: away.has(x.id), on: !!c && c === this.active }; });
+      const mine = live(p.root), saved = new Store(this.pj.base, p.root).list().slice(0, 200).map((x) => { const c = mine.find((y) => y.store?.cur?.id === x.id); return { id: x.id, title: x.title, at: x.at, state: c && (this.state(c) || !c.store?.cur?.run) ? this.state(c) : cut(c?.store?.cur || x) ? "cut" : news.has(x.id) ? "done" : "", away: away.has(x.id), on: !!c && c === this.active }; });
       for (const c of mine) if (c.store?.cur && !saved.some((x) => x.id === c.store.cur.id)) saved.unshift({ id: c.store.cur.id, title: c.store.cur.title, at: c.store.cur.at, state: this.state(c), on: c === this.active }); return { ...p, chats: saved, open: this.open.has(p.root) || same(p.root, this.active?.root) };
     });
     const a = this.active; this.say({ t: "hub", v, title: a?.store?.cur?.title || "", project: a?.root ? this.name(a.root) : "", root: a?.root || "", copy: !!(a?.root && this.pj.origin(a.root)) });
@@ -84,7 +84,7 @@ class Hub {
   }
   // Cópia de trabalho criada pelo próprio pedido, sem perguntas: o nome vem do que você escreveu.
   async inCopy(c, m) {
-    const root = this.pj.origin(c.root)?.of || c.root; c.post({ t: "busy", v: true }); try { const dir = await this.pj.for(c).copyOf(root, true, String(m.v).replace(/\s+/g, " ").slice(0, 40), (v) => c.post({ t: "status", v })); c.post({ t: "busy", v: false }); this.open.add(root); this.blank(dir); return this.send(this.active, { ...m, copy: undefined }); } catch (e) { c.post({ t: "busy", v: false }); throw e; }
+    const root = this.pj.origin(c.root)?.of || c.root; c.post({ t: "busy", v: true }); const text = m.v; if (!(await c.run(() => c.guardSecrets(m)))) { c.post({ t: "back", v: text }); return c.post({ t: "busy", v: false, stopped: true }); } try { const dir = await this.pj.for(c).copyOf(root, true, String(m.v).replace(/\s+/g, " ").slice(0, 40), (v) => c.post({ t: "status", v })); c.post({ t: "busy", v: false }); this.open.add(root); this.blank(dir); this.active.agent.kept = c.agent.kept; return this.send(this.active, { ...m, copy: undefined }); } catch (e) { c.post({ t: "busy", v: false }); throw e; }
   }
   // Alterações do projeto em relação ao último commit.
   right() { clearTimeout(this.rt); this.rt = setTimeout(() => this._right().catch(() => this.say({ t: "right", none: "O Git não respondeu." })), 400); }

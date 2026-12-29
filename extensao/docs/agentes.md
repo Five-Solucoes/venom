@@ -10,6 +10,8 @@ A tela de agentes é a primeira aba e fica fixa. O botão no canto de baixo, ou 
 - A busca olha o título e, a partir de 3 letras, também o texto das conversas de todos os projetos.
 - Passe o mouse na conversa para renomear, arquivar ou apagar. Apagar manda para a lixeira.
 
+A mesma conversa pode ficar aberta em duas janelas, mas só uma trabalha por vez. A outra avisa e se atualiza quando a tarefa termina.
+
 ## Anexos
 
 Arraste arquivos para qualquer lugar da tela, cole ou clique em **+**.

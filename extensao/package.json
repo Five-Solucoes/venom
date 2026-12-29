@@ -2,7 +2,7 @@
   "name": "venom",
   "displayName": "Venom",
   "description": "Agente de programação local na lateral do editor, com aprovação antes de alterar arquivos ou rodar comandos.",
-  "version": "0.26.1",
+  "version": "0.27.0",
   "publisher": "five",
   "private": true,
   "license": "UNLICENSED",
@@ -1033,6 +1033,12 @@
           "type": "boolean",
           "default": true,
           "description": "Quando o agente testar uma página, um modelo com visão olha a foto e aponta problemas visuais."
+        },
+        "venom.secrets.ask": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Avisar quando você escrever uma senha ou chave no pedido, antes de enviar para a nuvem."
         }
       }
     },

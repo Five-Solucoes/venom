@@ -7,6 +7,9 @@ const read = (f, d) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } 
 const write = (f, v) => { const t = f + ".tmp"; fs.writeFileSync(t, JSON.stringify(v)); fs.renameSync(t, f); };
 // Tira acentos sem mudar o tamanho do texto, para o trecho achado cair no lugar certo.
 const flat = (s) => String(s).replace(/[\u00c0-\u017f]/g, (c) => c.normalize("NFD")[0]).toLowerCase(), seen = new Map();
+// A tarefa ficou pela metade? Só quando o Venom que rodava ela não existe mais: outra janela pode estar trabalhando nela agora.
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const cut = (c) => !!c?.run && c.run.pid !== process.pid && !alive(c.run.pid);
 class Store {
   constructor(base, root) { this.dir = path.join(base, "conversas", crypto.createHash("sha256").update(process.platform === "win32" ? root.toLowerCase() : root).digest("hex").slice(0, 16)); this.root = root; this.cur = null; }
   file(id, kind = "json") { if (!/^[a-z0-9]+$/.test(id)) throw new Error("Conversa inválida."); return path.join(this.dir, `${id}.${kind}`); }
@@ -27,10 +30,18 @@ class Store {
     if (c.events.length > 4000) { c.events.splice(0, 500); const i = c.events.findIndex((x) => x.t === "user"); if (i > 0) c.events.splice(0, i); }
     this.later();
   }
+  // Outra janela do Venom está trabalhando nesta conversa agora? Vale o que está no disco.
+  elsewhere() { if (!this.cur) return false; const x = read(path.join(this.dir, "lista.json"), []).find((c) => c.id === this.cur.id)?.run; return !!x && x.pid !== process.pid && alive(x.pid); }
+  peek() { return this.cur && read(this.file(this.cur.id), null); }
+  // Traz do disco o que a outra janela escreveu.
+  fresh() { const c = this.cur && read(this.file(this.cur.id), null); if (c) { this.cur = c; this.points = read(this.file(c.id, "pontos"), []); } return c; }
+  // Marca o pedido em andamento já no disco. Se o Venom fechar no meio, a marca fica e dá para continuar.
+  started(v) { if (!this.cur) return; this.cur.run = { v: String(v), pid: process.pid, at: Date.now() }; this.save(true); }
+  ended() { if (this.cur?.run) { delete this.cur.run; this.save(true); } }
   later() { this.timer ??= setTimeout(() => this.save(), 1200); }
   save(still) {
-    clearTimeout(this.timer); this.timer = null; const c = this.cur; if (!c?.events.length) return; if (!still) c.at = Date.now();
-    try { write(this.file(c.id), c); const l = read(path.join(this.dir, "lista.json"), []).filter((x) => x.id !== c.id); l.push({ id: c.id, title: c.title, at: c.at }); write(path.join(this.dir, "lista.json"), l); } catch {}
+    clearTimeout(this.timer); this.timer = null; const c = this.cur; if (!c?.events.length || this.elsewhere()) return; if (!still) c.at = Date.now();
+    try { write(this.file(c.id), c); const l = read(path.join(this.dir, "lista.json"), []).filter((x) => x.id !== c.id); l.push({ id: c.id, title: c.title, at: c.at, ...(c.run ? { run: { pid: c.run.pid } } : {}) }); write(path.join(this.dir, "lista.json"), l); } catch {}
   }
   open(id) { this.save(); const c = read(this.file(id), null); if (!c) throw new Error("Não consegui abrir esta conversa."); this.cur = c; this.points = read(this.file(id, "pontos"), []); return c; }
   close() { this.save(); this.cur = null; this.points = []; }
@@ -48,4 +59,4 @@ class Store {
     const out = []; for (const x of m.values()) { let disk = null; try { disk = fs.readFileSync(x.file, "utf8"); } catch {} if (disk === x.old) continue; out.push({ ...x, disk, moved: disk !== x.now }); } return out;
   }
 }
-module.exports = { Store };
+module.exports = { Store, cut };
