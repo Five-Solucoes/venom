@@ -27,11 +27,24 @@ O agente, a busca e o Tab não leem o que estiver aí. Estes limites continuam:
 
 Arraste um `.pfx`, `.p12`, `.pem` ou `.key` para a tela, e ele entra na pasta `anexos` do projeto. O agente fica sabendo só o caminho: o conteúdo não é lido nem enviado. O Venom também acrescenta o tipo do arquivo ao `.gitignore`.
 
-Não escreva a senha do certificado no chat. Guarde no `.env` do projeto.
+## Senha escrita no chat
+
+Se você escrever uma senha ou chave no pedido, o Venom percebe antes de enviar para a nuvem e pergunta:
+
+- **Guardar no .env e enviar:** o valor fica no `.env` do projeto e o agente recebe só o nome, como `SSH_PASSWORD`. O Venom também garante que o `.env` fique fora do Git.
+- **Enviar sem a senha:** o valor sai do texto.
+- **Voltar e editar:** o pedido volta para a caixa.
+- **Enviar com a senha:** vai como você escreveu.
+
+Ele reconhece os jeitos mais comuns de escrever, não todos. Uma senha que esteja em outro arquivo do projeto ainda pode ser lida. Para desligar o aviso: Configurações > Permissões.
 
 ## Arquivos de fora do projeto
 
 O que você arrasta para a tela do Venom é copiado para o projeto, sem pergunta. Se você abrir no editor um arquivo de fora do projeto, o Venom pergunta se você confia nele. Para abrir direto, mude em Configurações > Geral.
+
+## Ler sites
+
+O agente lê páginas públicas da internet sem perguntar. Ele só busca o texto: não preenche formulário, não faz login e não abre endereços da sua rede. O endereço é recusado se tiver um segredo do projeto ou for comprido demais, para não levar código para fora.
 
 ## Ler outros projetos
 
