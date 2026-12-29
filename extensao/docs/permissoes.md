@@ -62,6 +62,8 @@ No modo **Agente**, os comandos do dia a dia rodam sem perguntar, dentro da past
 
 Sempre perguntam, mesmo com a revisão automática: publicar, `git push` e `git commit`, mexer no banco, apagar arquivos seus, instalar no computador inteiro, acessar endereços da internet e tudo que sai da pasta do projeto. Se um `.env` do projeto indicar produção ou um banco fora do seu PC, subir o servidor e enviar pedidos a ele também perguntam. Um script do `package.json` que faça uma dessas coisas também pergunta.
 
+Exceção: se você pediu o deploy na mensagem ("faça o deploy", "suba o site"), o script de deploy do próprio projeto roda sem outra pergunta.
+
 Na pergunta, **Sempre** libera aquele tipo de comando no projeto, por exemplo `docker compose up *`.
 
 Em Configurações > Permissões:
