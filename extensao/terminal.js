@@ -10,6 +10,7 @@ class Terminals {
   async start(command, cwd) {
     const live = [...this.all.values()].filter((t) => t.on); const same = live.find((t) => t.command === command); if (same) return `Já está rodando no terminal ${same.id}. Para recarregar o código, use stop e depois start.\n${this.tail(same, 1500)}`;
     if (live.length >= 4) throw new Error("Já existem 4 terminais rodando. Pare um antes.");
+    for (const x of [...this.all.values()]) if (!x.on && x.command === command) x.term?.dispose(); // sobra da vez anterior
     const t = { id: String(++this.n), command, on: true, code: null, text: "", seen: 0, last: Date.now(), ports: new Set() }, out = new vscode.EventEmitter(), end = new vscode.EventEmitter();
     const env = { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1" }; for (const k of Object.keys(env)) if (/^(ELECTRON_|VSCODE_)|^NODE_OPTIONS$/.test(k)) delete env[k];
     const child = cp.spawn(command, { cwd, env, shell: true, windowsHide: true, detached: process.platform !== "win32" }); t.child = child;
@@ -17,7 +18,7 @@ class Terminals {
     child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8"); child.stdout.on("data", eat); child.stderr.on("data", eat); child.stdin.on("error", () => {});
     const done = (code) => { if (!t.on) return; t.on = false; t.code = code; out.fire(t.stopped ? "\r\n[parado]\r\n" : `\r\n[encerrado${code === null ? "" : ", código " + code}]\r\n`); this.changed(); }; child.on("error", (e) => { eat(e.message + "\n"); done(1); }); child.on("close", done);
     const pty = { onDidWrite: out.event, onDidClose: end.event, open: () => out.fire(`> ${command}\r\n${t.text.replace(/\n/g, "\r\n")}`), close: () => { this.kill(t); this.all.delete(t.id); this.changed(); }, handleInput: (d) => { if (d === "\x03") return void this.kill(t); if (t.on) { const s = d.replace(/\r/g, "\n"); child.stdin.write(s); out.fire(s.replace(/\n/g, "\r\n")); } } };
-    t.term = vscode.window.createTerminal({ name: "Venom: " + command.slice(0, 30), pty }); this.all.set(t.id, t); t.term.show(true); this.changed();
+    t.term = vscode.window.createTerminal({ name: "Venom: " + command.slice(0, 30), pty }); this.all.set(t.id, t); if (!this.quiet?.()) t.term.show(true); this.changed(); // na tela de agentes o painel não abre por cima do chat: fica na aba Terminais
     // Espera o programa assentar: 1,5 s sem escrever nada, ou fechar.
     for (let i = 0; i < 40 && t.on && !(t.text && Date.now() - t.last > 1500); i++) await wait(250);
     return `Terminal ${t.id}: ${this.status(t)}\n${this.tail(t, 6000)}`;

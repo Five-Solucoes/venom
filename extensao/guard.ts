@@ -13,6 +13,11 @@ let PLANNING = false;
 let R: any; { const f = process.env.VENOM_REGRAS; if (f) try { R = createRequire(f)(f); } catch { const no = () => { throw new Error("As regras do Venom não abriram."); }; R = { hides: no, skips: no, blocked: no, ignored: no }; } }
 let BLOCK: string[] = []; try { BLOCK = JSON.parse(process.env.VENOM_BLOCK || "[]"); } catch {}
 const hidden = (root: string, p: string): boolean => (R ? R.hides(real(root), p) : false);
+// Outros projetos liberados só para leitura. O Venom escreve a lista; os exploradores usam a mesma.
+let seenAt = "", folders: string[] = [];
+function granted(): string[] { const f = process.env.VENOM_PASTAS; if (!f) return []; try { const st = fs.statSync(f), k = st.mtimeMs + ":" + st.size; if (k !== seenAt) { const l = JSON.parse(fs.readFileSync(f, "utf8")); folders = Array.isArray(l) ? l.filter((x: any) => typeof x === "string" && path.isAbsolute(x)) : []; seenAt = k; } return folders; } catch { return []; } }
+// Raiz que vale para o caminho: o projeto ou uma pasta liberada.
+function zone(root: string, p: string): string | undefined { return inside(root, p) ? root : granted().find((d) => inside(d, p)); }
 const fold = (s: string) => (process.platform === "win32" ? s.toLowerCase() : s);
 
 // Caminho real, mesmo que o arquivo ainda não exista (resolve links nas pastas acima).
@@ -68,8 +73,10 @@ type Tok = { t: string; glob: boolean };
 function tokens(s: string): Tok[] | undefined {
 	const out: Tok[] = [];
 	let cur = "", glob = false, open = false, q = "";
-	for (const ch of s) {
-		if (q) { if (ch === q) q = ""; else if (q === '"' && /[$`\\]/.test(ch)) return; else cur += ch; continue; }
+	for (let i = 0; i < s.length; i++) {
+		const ch = s[i];
+		// Entre aspas duplas, a barra invertida só é especial antes de $ ` " \ e fim de linha. "C:\pasta" é texto comum.
+		if (q) { if (ch === q) q = ""; else if (q === '"' && (/[$`]/.test(ch) || (ch === "\\" && /[$`"\\\n]|^$/.test(s[i + 1] ?? "")))) return; else cur += ch; continue; }
 		if (ch === '"' || ch === "'") { q = ch; open = true; continue; }
 		if (/\s/.test(ch)) { if (cur || open) out.push({ t: cur, glob }); cur = ""; glob = false; open = false; continue; }
 		if (/[$`\\;&|<>(){}~!#\n\r]/.test(ch)) return;
@@ -146,7 +153,7 @@ export function copyProject(root: string): string | undefined {
 	return to;
 }
 export { resolve as _resolve, inside as _inside, secret as _secret, BANNED as _banned };
-export function readOnly(command: string, root: string): string | undefined {
+export function readOnly(command: string, root: string, wants?: string[]): string | undefined {
 	if (/[\n\r\0]/.test(command.trim())) return; // outra linha é outro comando
 	const parts = split(command.trim());
 	if (!parts) return;
@@ -160,7 +167,14 @@ export function readOnly(command: string, root: string): string | undefined {
 		if (name.glob) return;
 		const flags = a.filter((x) => x.t.startsWith("-")).map((x) => x.t), rest = a.filter((x) => !x.t.startsWith("-"));
 		const bad = (re: RegExp) => flags.some((f) => re.test(f));
-		const ok = (x: Tok) => !x.glob && x.t !== "" && inside(root, resolve(cwd, x.t)) && !secret(resolve(cwd, x.t)) && !hidden(root, resolve(cwd, x.t));
+		const zones = new Set<string>([zone(root, cwd) ?? root]);
+		// Fora das pastas liberadas: anota o que falta em "wants", para o Venom perguntar.
+		const ok = (x: Tok) => {
+			if (x.glob || x.t === "") return false; const p = resolve(cwd, x.t); if (secret(p)) return false; const z = zone(root, p);
+			if (!z) { if (!wants) return false; wants.push(p); return true; }
+			zones.add(z); return !hidden(z, p);
+		};
+		const skips = () => { if (!R) return { grep: "", git: "" }; const l = [...zones].map((z) => R.skips(z)); return l.some((x) => !x) ? undefined : { grep: [...new Set(l.map((x) => x.grep))].join(""), git: [...new Set(l.map((x) => x.git))].join("") }; };
 		let extra = "";
 		switch (name.t) {
 			case "cd": if (p.piped || flags.length || rest.length !== 1 || !ok(rest[0])) return; cwd = resolve(cwd, rest[0].t); break;
@@ -176,14 +190,14 @@ export function readOnly(command: string, root: string): string | undefined {
 				if (bad(/^-[a-zA-Z]*[eABCm]$|^--regexp$/)) return; // opções que consomem o próximo argumento
 				const files = rest.slice(1), rec = bad(/^-[a-zA-Z]*r|^--recursive$/);
 				if (!rest.length || !files.every(ok) || (!files.length && !p.piped && !rec)) return;
-				if (rec) { const s = R ? R.skips(root) : { grep: "" }; if (!s) return; extra = ` ${HIDE}${s.grep}`; }
+				if (rec) { const s = skips(); if (!s) return; extra = ` ${HIDE}${s.grep}`; }
 				break;
 			}
 			case "find": if (a.some((x) => x.glob || /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls|L|follow|files0-from)$/.test(x.t))) return; { const i = a.findIndex((x) => x.t.startsWith("-")); if (!a.slice(0, i < 0 ? a.length : i).every(ok)) return; } break;
 			case "git": {
 				const sub = a[0]?.t, fl = a.slice(1);
 				if (!sub || fl.some((x) => !x.t.startsWith("-") || x.glob || /^--(output|ext-diff|textconv|no-index|patch)|^-(o|p|u|c|C|S|G|O)/.test(x.t))) return;
-				if (sub === "diff") { const s = R ? R.skips(root) : { git: "" }; if (!s) return; extra = " -- . ':(exclude)*.env*' ':(exclude)*.pem' ':(exclude)*.key'" + s.git; }
+				if (sub === "diff") { const s = skips(); if (!s) return; extra = " -- . ':(exclude)*.env*' ':(exclude)*.pem' ':(exclude)*.key'" + s.git; }
 				else if (sub !== "status" && sub !== "log" && !(sub === "branch" && fl.every((x) => /^(-a|-v|-vv|-r|--list|--show-current)$/.test(x.t)))) return;
 				if (sub === "log" && !fl.some((x) => /^-(n?\d+|-max-count=\d+)$/.test(x.t))) extra = " -30";
 				break;
@@ -191,7 +205,10 @@ export function readOnly(command: string, root: string): string | undefined {
 			case "node": case "php": case "npm": case "composer": if (a.length !== 1 || !/^(-v|--version)$/.test(a[0].t) || p.piped) return; break;
 			default: return;
 		}
-		done.push((p.piped ? " | " : done.length ? " && " : "") + p.cmd.trim() + extra);
+		let line = p.cmd.trim() + extra;
+		// git em outro projeto: sem os programas que a configuração de lá poderia chamar.
+		if (/^git\s/.test(line) && !inside(root, cwd)) { if (a[0]?.t === "diff") return; line = line.replace(/^git/, "git -c core.fsmonitor=false"); }
+		done.push((p.piped ? " | " : done.length ? " && " : "") + line);
 	}
 	return done.join("");
 }
@@ -419,16 +436,29 @@ export default function (pi: any) {
 		};
 		const tool = event.toolName;
 		const input = event.input ?? {};
+		// Pede para ler a pasta do outro projeto. Só pergunta uma vez por pasta.
+		const open = async (list: string[]) => {
+			for (const p of [...new Set(list)]) {
+				if (zone(ctx.cwd, p)) continue;
+				if (!fs.existsSync(p)) return { block: true, reason: `NÃO EXISTE: ${p}. Confira o caminho.` };
+				const dir = R?.folderOf?.(p); if (!dir) return block(`${p} fica em uma pasta ampla demais ou do sistema. Peça ao usuário a pasta do projeto`);
+				if (!ctx.hasUI) return { block: true, reason: `A pasta ${dir} ainda não foi liberada para leitura. Responda dizendo que precisa dela.` };
+				if ((await ctx.ui.confirm("venom:folder", JSON.stringify({ paths: [dir] }))) !== true) return { block: true, reason: `O usuário não liberou a leitura de ${dir}. Continue sem ela, ou pergunte o que ele prefere.` };
+			}
+			return undefined;
+		};
 
 		if (tool === "read" || tool === "write" || tool === "edit") {
 			const file = resolve(ctx.cwd, input.path);
 			if (secret(file)) return block("arquivo com segredos");
-			if (hidden(ctx.cwd, file)) return block("o .venomignore do projeto esconde este arquivo");
+			if (tool === "read" && !zone(ctx.cwd, file) && fs.existsSync(file) && R?.folderOf && !R.folderOf(file)) return ask("read", { path: file }); // um arquivo solto do sistema: pergunta só por ele
+			if (tool === "read" && !zone(ctx.cwd, file)) { const no = await open([file]); if (no) return no; }
+			if (hidden(zone(ctx.cwd, file) ?? ctx.cwd, file)) return block("o .venomignore do projeto esconde este arquivo");
 			const isIn = inside(ctx.cwd, file);
-			if (tool === "read") return isIn ? undefined : ask("read", { path: file });
+			if (tool === "read") return undefined;
 			if (PLANNING) return { block: true, reason: "MODO PLANO: não altere arquivos ainda. Entregue o plano com submit_plan." };
 			if (MODE === "readOnly") return block("modo somente leitura");
-			if (!isIn) return block("o arquivo fica fora do projeto");
+			if (!isIn) return block("o arquivo fica em outro projeto, e lá só é permitido ler");
 			if (/(^|[\\/])\.git([\\/]|$)/.test(path.relative(real(ctx.cwd), file))) return block("pasta .git");
 			if (/(^|[\\/])(\.venomignore|\.venom[\\/]hooks\.json)$/i.test(file)) return block("este arquivo define os limites do agente, e só o usuário muda");
 			// Testa antes de gravar e antes de incomodar o usuário. Se quebrar um arquivo que estava bom, volta para o modelo.
@@ -461,9 +491,10 @@ export default function (pi: any) {
 			if (writesCode(cmd)) return { block: true, reason: "NÃO EXECUTADO: não grave arquivos do projeto pelo terminal. Use a ferramenta edit para mudanças pequenas ou write para o arquivo inteiro. Se elas falharam, leia o erro que deram, corrija o texto e tente de novo." };
 			// Servidor em segundo plano ficaria escondido e rodando depois da tarefa.
 			if (/(^|[^&>|])&(?![&>\d])/.test(cmd.replace(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"/g, "Q"))) return { block: true, reason: "NÃO EXECUTADO: não use & para deixar programas em segundo plano. Use a ferramenta terminal: start abre, http testa, read lê a saída e stop encerra." };
-			const safe = tool === "bash" ? readOnly(cmd, real(ctx.cwd)) : undefined;
+			let safe = tool === "bash" ? readOnly(cmd, real(ctx.cwd)) : undefined;
+			if (!safe && tool === "bash") { const wants: string[] = []; if (readOnly(cmd, real(ctx.cwd), wants) && wants.length) { const no = await open(wants); if (no) return no; safe = readOnly(cmd, real(ctx.cwd)); } }
 			if (safe) { input.command = safe; return undefined; }
-			if (MODE === "readOnly") return block("modo somente leitura");
+			if (MODE === "readOnly") return { block: true, reason: "NÃO EXECUTADO: neste modo só rodam comandos de leitura simples: ls, find, grep, cat, head, tail, wc e git status, log ou diff, sem redirecionar e sem $. Escreva caminhos com barra normal, como C:/pasta/arquivo, e entre aspas se tiver espaço. Para abrir um arquivo, use read. Outros projetos do computador podem ser lidos: o Venom pergunta ao usuário." };
 			if (MODE === "agent" && process.env.VENOM_COPY === "1" && tool === "bash" && canCopyRun(cmd)) {
 				let dir: string | undefined; try { dir = copyProject(real(ctx.cwd)); } catch {}
 				if (dir) { input.command = `cd '${dir.replace(/\\/g, "/").replace(/'/g, "'\\''")}' && ${cmd}`; input.timeout = Math.min(Number(input.timeout) || 60, 120); return undefined; }

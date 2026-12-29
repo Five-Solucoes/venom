@@ -2,7 +2,7 @@
   "name": "venom",
   "displayName": "Venom",
   "description": "Agente de programação local na lateral do editor, com aprovação antes de alterar arquivos ou rodar comandos.",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "publisher": "five",
   "private": true,
   "license": "UNLICENSED",
@@ -984,6 +984,55 @@
           "default": "",
           "scope": "machine",
           "description": "Microfone usado para falar com o agente. Vazio: o padrão do Windows."
+        },
+        "venom.notify": {
+          "type": "boolean",
+          "default": true,
+          "description": "Avisar no Windows quando o agente precisar de você ou terminar, se o Venom não estiver na frente."
+        },
+        "venom.commands.daily": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "No modo Agente, rodar sem perguntar os comandos do dia a dia do projeto, como instalar dependências, compilar e testar."
+        },
+        "venom.notifySound": {
+          "type": "boolean",
+          "default": false,
+          "description": "Tocar o som do Windows junto com o aviso."
+        },
+        "venom.commands.run": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "lista",
+            "perguntar"
+          ],
+          "default": "auto",
+          "scope": "machine",
+          "enumDescriptions": [
+            "Os comandos do dia a dia rodam direto e uma IA rápida confere os outros",
+            "Só os comandos do dia a dia rodam direto",
+            "Pergunta antes de cada comando"
+          ],
+          "description": "Como o modo Agente roda comandos."
+        },
+        "venom.commands.askDelete": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "Perguntar antes de apagar um arquivo do projeto."
+        },
+        "venom.folders.ask": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Perguntar antes de ler outro projeto do computador."
+        },
+        "venom.critic": {
+          "type": "boolean",
+          "default": true,
+          "description": "Quando o agente testar uma página, um modelo com visão olha a foto e aponta problemas visuais."
         }
       }
     },
