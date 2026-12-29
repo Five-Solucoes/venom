@@ -45,4 +45,24 @@ function blocked(cmd, list) {
   const s = tidy(String(cmd || "").replace(/["'^\\]/g, "").replace(/\.(exe|cmd|bat)(?=\s|$)/gi, "")).toLowerCase();
   return (list || []).map((p) => tidy(p).replace(/ ?\*$/, "").replace(/["']/g, "").toLowerCase()).filter(Boolean).find((p) => new RegExp(`(^|[\\s;&|(){}/=])${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[\\s;&|(){}])`).test(s));
 }
-module.exports = { origin, own, ignored, hides, skips, allowed, badAllow, blocked };
+// Outros projetos que o agente pode ler. Pede sempre a pasta do projeto, nunca o disco inteiro nem a sua pasta de usuário.
+const os = require("node:os"), MARKS = [".git", "package.json", "composer.json", "pyproject.toml", "requirements.txt", "go.mod", "Cargo.toml", "pom.xml", "build.gradle", "Gemfile", "artisan", "AGENTS.md", ".venom"], win = process.platform === "win32", low = (p) => (win ? p.toLowerCase() : p);
+const within = (d, p) => { const r = path.relative(low(d), low(p)); return r === "" || (r !== ".." && !r.startsWith(".." + path.sep) && !path.isAbsolute(r)); };
+const realOf = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+function broad(d) {
+  d = realOf(d); if (/^[\\/]{2}/.test(d) || path.dirname(d) === d) return true; const h = realOf(os.homedir()); if (within(d, h)) return true;
+  if (within(h, d)) { const one = path.relative(h, d).split(path.sep)[0]; if (one.startsWith(".") || /^appdata$|^library$/i.test(one)) return true;
+    return /^(onedrive[^\\/]*[\\/]?)?(desktop|documents|downloads|pictures|videos|music|documentos|imagens|m[uú]sicas?|v[ií]deos|[aá]rea de trabalho)?$/i.test(path.relative(h, d)); } // pastas gerais: só o projeto dentro delas
+  return win ? [process.env.SystemRoot, process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.ProgramData].some((x) => x && within(x, d)) || /^[a-z]:\\users(\\[^\\]+)?$/i.test(d) : /^\/(etc|proc|sys|dev|boot|bin|sbin|usr|lib\w*|var|run)(\/|$)|^\/home(\/[^/]+)?$|^\/Users(\/[^/]+)?$/.test(d);
+}
+// Pasta do projeto a que o arquivo pertence. Sem sinal de projeto, a própria pasta. Devolve undefined se seria ampla demais.
+function folderOf(p) {
+  let st; try { st = fs.statSync(p); } catch { return; } const start = realOf(st.isDirectory() ? p : path.dirname(p)); let near;
+  for (let d = start, i = 0; i < 12 && !broad(d); i++) { if (fs.existsSync(path.join(d, ".git"))) return d; if (!near && MARKS.some((m) => fs.existsSync(path.join(d, m)))) near = d; const up = path.dirname(d); if (up === d) break; d = up; }
+  const r = near || start; return broad(r) ? undefined : r;
+}
+// Caminhos completos citados no pedido, que existem no computador. Aceita espaço no nome.
+function paths(text) {
+  const out = new Set(), t = String(text || ""), re = win ? /(?<![A-Za-z0-9])[A-Za-z]:[\\/](?=[^\s\\/])/g : /(?<![\w./:~-])\/(?=[\w.])/g; for (const m of [...t.matchAll(re)].slice(0, 20)) { let s = t.slice(m.index, m.index + 260).split(/[\n\r"'`<>|?*]/)[0]; const next = win ? s.slice(3).search(/[A-Za-z]:[\\/]/) : -1; if (next >= 0) s = s.slice(0, next + 3); for (let i = 0; i < 40 && s.length > 3; i++) { const x = s.replace(/[\s,.;:)\]}]+$/, ""); if (x.length > 3 && fs.existsSync(x)) { out.add(path.resolve(x)); break; } const c = Math.max(...[" ", ",", ";", ")", ":"].map((y) => x.lastIndexOf(y))); if (c < 3) break; s = x.slice(0, c); } } return [...out];
+}
+module.exports = { broad, folderOf, paths, within, origin, own, ignored, hides, skips, allowed, badAllow, blocked };

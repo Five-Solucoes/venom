@@ -49,10 +49,16 @@ function suggestTest(root) {
 }
 // Testes costumam limpar o banco. Se o .env não for claramente local, avisa.
 function risky(root) {
-  let t = ""; try { t = fs.readFileSync(path.join(root, ".env"), "utf8"); } catch { return ""; }
-  const v = (k) => new RegExp(`^\\s*${k}\\s*=\\s*["']?([^"'\\r\\n#]*)`, "m").exec(t)?.[1].trim() || "", host = v("DB_HOST"), env = v("APP_ENV");
-  if (/^prod/i.test(env)) return "o .env diz que este é o ambiente de produção";
-  if (host && !/^(localhost|127\.0\.0\.1|::1|mysql|db|mariadb|postgres|pgsql)$/i.test(host)) return "o .env aponta para um banco de dados que não é o do seu PC";
+  const files = [""]; try { for (const e of fs.readdirSync(root, { withFileTypes: true })) if (e.isDirectory() && !e.name.startsWith(".") && !SKIP.has(e.name)) files.push(e.name); } catch {}
+  for (const dir of files.slice(0, 60)) for (const name of [".env", ".env.local"]) {
+    let t = ""; try { t = fs.readFileSync(path.join(root, dir, name), "utf8"); } catch { continue; } const which = path.join(dir, name).replace(/\\/g, "/"), local = /^(localhost|127\.0\.0\.1|::1|\[::1\]|0\.0\.0\.0|mysql|db|mariadb|postgres|pgsql|host\.docker\.internal)$/i;
+    for (const m of t.matchAll(/^[ \t]*(?:export[ \t]+)?([\w.]+)[ \t]*=[ \t]*["']?([^"'\r\n#]*)/gm)) {
+      const k = m[1], v = m[2].trim(); if (!v) continue;
+      if (/(^|_)(APP_ENV|NODE_ENV|ENV|ENVIRONMENT|AMBIENTE)$|_(ENV|AMBIENTE)_|^(ENV|ENVIRONMENT|AMBIENTE)_/i.test(k) && /^prod/i.test(v) || /(^|_)TP_?AMB$|(^|_)AMBIENTE$/i.test(k) && v === "1") return `o ${which} diz que este é o ambiente de produção`;
+      if (/(^|_)DB_HOST$/i.test(k) && !local.test(v)) return `o ${which} aponta para um banco de dados que não é o do seu PC`;
+      if (/(DATABASE|DB|POSTGRES|MYSQL|MONGO\w*)_?(URL|URI)$/i.test(k) && /^[a-z+]+:\/\//i.test(v)) { const h = /^[a-z+]+:\/\/(?:[^@/]*@)?(\[[^\]]+\]|[^:/?,]+)/i.exec(v)?.[1]; if (h && !/^(file|sqlite)/i.test(v) && !local.test(h)) return `o ${which} aponta para um banco de dados que não é o do seu PC`; }
+    }
+  }
   return "";
 }
 function runTest(cmd, root, signal, ms = 180000) {

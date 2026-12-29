@@ -2,7 +2,7 @@
 
 ## Skills
 
-São instruções prontas. No chat, digite `/` e escolha: `/revisar`, `/testes src/frete.js`, `/explicar`, `/limpar`.
+São instruções prontas. No chat, digite `/` e escolha: `/revisar`, `/testes src/frete.js`, `/explicar`, `/limpar`, `/interface`.
 
 Para criar a sua, abra Configurações > Skills e hooks. Uma skill é uma pasta com um arquivo `SKILL.md`:
 
