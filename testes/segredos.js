@@ -1,0 +1,6 @@
+// Valores secretos do projeto aberto, das subpastas e dos projetos liberados saem apagados.
+const fs = require("fs"), a = require("assert"), path = require("path"), os = require("os"), { envValues, scrub } = require("../extensao/cloud.js"), B = path.join(os.tmpdir(), "venom-seg"), A = B + "/meu", O = B + "/elo.site.com";
+fs.rmSync(B, { recursive: true, force: true }); for (const d of [A + "/server", O]) fs.mkdirSync(d, { recursive: true });
+fs.writeFileSync(A + "/.env", "API_KEY=raizraiz1\nPORT=3000\nDB_HOST=banco.meu.com\n"); fs.writeFileSync(A + "/server/.env", 'JWT_SECRET="subsub22"\nDB_HOST=outro.com.br\n'); fs.writeFileSync(O + "/.env", "SSH_PASSWORD='elo$enha!3'\nAPP_TOKEN=elo.site.com\nDB_USERNAME=usuario\n"); fs.writeFileSync(O + "/.env.example", "X_KEY=exemplo99\n");
+const v = envValues([A, O]); for (const x of ["raizraiz1", "banco.meu.com", "subsub22", "elo$enha!3"]) a.ok(v.includes(x), x); for (const x of ["elo.site.com", "usuario", "exemplo99", "outro.com.br", "3000"]) a.ok(!v.includes(x), x);
+a.deepEqual(envValues(A).includes("elo$enha!3"), false); a.deepEqual(envValues(undefined), []); a.ok(!scrub(JSON.stringify({ t: "senha 'elo$enha!3'" }), v).body.includes("enha!3")); console.log("PASSOU");

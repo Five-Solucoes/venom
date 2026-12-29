@@ -11,7 +11,7 @@ const semTela={...ctx,hasUI:false};
 let x=await go('read',{path:O+'/src/a.php'},semTela);a.match(x.r.reason,/não foi liberada/);
 say=false;x=await go('read',{path:O+'/src/a.php'});a.equal(x.n,1);a.match(x.r.reason,/não liberou/);x=await go('bash',{command:`ls "${O}"`});a.match(x.r.reason,/não liberou/);
 say=true;x=await go('bash',{command:`ls -la "${O}/src/fundo"`});a.equal(x.r,undefined);a.deepEqual(asks[0],['venom:folder',{paths:[fs.realpathSync(O)]}],'libera a raiz do projeto');
-for(const c of [`cat "${O}/src/a.php"`,`cd "${O}" && ls src`,`find "${O}" -name "*.php"`,`git -C "${O}" status`,`cd "${O}" && git log --oneline`]){x=await go('bash',{command:c});if(/git -C/.test(c)){a.ok(x.r.block);continue}if(/git log/.test(c))a.match(x.input.command,/fsmonitor=false/);a.equal(x.r,undefined,c);a.equal(x.n,0,c)}
+for(const c of [`cat "${O}/src/a.php"`,`cd "${O}" && ls src`,`find "${O}" -name "*.php"`,`git -C "${O}" status`,`cd "${O}" && git log --oneline`]){x=await go('bash',{command:c});if(/^git -C|git log/.test(c))a.match(x.input.command,/fsmonitor=false/);a.equal(x.r,undefined,c);a.equal(x.n,0,c)}
 x=await go('bash',{command:`grep -rn achei "${O}"`});a.equal(x.r,undefined);a.match(x.input.command,/--exclude-dir='clientes'/,'respeita o .venomignore de lá');a.match(x.input.command,/\.env/);
 x=await go('read',{path:O+'/src/a.php'},semTela);a.equal(x.r,undefined,'explorador usa a mesma liberação');
 x=await go('read',{path:O+'/.env'});a.ok(x.r.block);x=await go('read',{path:O+'/clientes/c.txt'});a.match(x.r.reason,/venomignore/);x=await go('bash',{command:`cat "${O}/clientes/c.txt"`});a.ok(x.r.block);x=await go('bash',{command:`cat "${O}/.env"`});a.ok(x.r.block);x=await go('read',{path:L+'/disfarce.txt'});a.ok(x.r.block,'atalho para o .env');
