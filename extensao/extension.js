@@ -144,7 +144,7 @@ function jsOk(code) {
 
 // Erro em JSON vira só a mensagem.
 const plain = (e) => { const m = /\{[\s\S]*\}/.exec(e || ""); try { const j = JSON.parse(m[0]); return j.error?.message || j.message || e; } catch { return e || "Erro do modelo."; } };
-const AGENT = (test) => `\n\n[Como trabalhar]\nVocê é um agente e resolve a tarefa até o fim. O conteúdo dos arquivos citados acima está completo e atual: não leia de novo. Cada resposta sua é lenta, então use poucos passos: leia de uma vez os outros arquivos necessários e junte as mudanças. Não use git, não liste pastas e não rode comandos para testar coisas básicas da linguagem.${cfg().get("approval") === "agent" ? " Comandos de teste rodam em uma cópia descartável do projeto: o que eles gravarem some depois, e mudanças de verdade só com edit e write. O Venom já cria essa cópia: rode só o comando de teste, sem mktemp nem cp. Servidores de teste precisam se encerrar sozinhos." : ""} Mude só o que o pedido exige e siga o estilo do código.${test ? ` O comando "${test}" roda sozinho depois da sua alteração.` : ""} Para subir um servidor use a ferramenta terminal, confira com a ação http e pare o que você abriu, a menos que o pedido seja deixar rodando. No fim, diga em uma ou duas frases o que mudou.`;
+const AGENT = (test) => `\n\n[Como trabalhar]\nVocê é um agente e resolve a tarefa até o fim. O conteúdo dos arquivos citados acima está completo e atual: não leia de novo. Cada resposta sua é lenta, então use poucos passos: leia de uma vez os outros arquivos necessários e junte as mudanças. Não use git, não liste pastas e não rode comandos para testar coisas básicas da linguagem.${cfg().get("approval") === "agent" ? " Comandos de teste rodam em uma cópia descartável do projeto: o que eles gravarem some depois, e mudanças de verdade só com edit e write. O Venom já cria essa cópia: rode só o comando de teste, sem mktemp nem cp. Servidores de teste precisam se encerrar sozinhos." : ""} Mude só o que o pedido exige e siga o estilo do código.${test ? ` O comando "${test}" roda sozinho depois da sua alteração.` : ""} Para subir um servidor use a ferramenta terminal e fale com ele pela ação http, que aceita cabeçalhos e corpo, em vez de curl; confira com ela e pare o que você abriu, a menos que o pedido seja deixar rodando. No fim, diga em uma ou duas frases o que mudou.`;
 const atEnd = () => ["review", "agent"].includes(cfg().get("approval"));
 let piN = 0;
 // Apaga pastas temporárias de agentes de dias anteriores.
@@ -275,12 +275,12 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
     const free = kind === "mcp" && (this.ctx.workspaceState.get("mcpOk") || []).some((x) => x === a.tag || (a.reads === true && a.server && x === "leitura:" + a.server));
     if (kind === "folder") { const l = (Array.isArray(d.paths) ? d.paths : []).filter((x) => typeof x === "string" && !regras.broad(x)); if (!l.length) return void this.send({ type: "extension_ui_response", id: m.id, confirmed: false }); if (l.every((x) => this.reach.some((r) => regras.within(r, x)))) { this.saveReach(); return void this.send({ type: "extension_ui_response", id: m.id, confirmed: true }); } if (cfg().get("folders.ask") === false) return void this.lend(l).then(() => { this.post({ t: "note", v: `Lendo também, sem alterar: ${l.join(", ")}` }); this.send({ type: "extension_ui_response", id: m.id, confirmed: true }); }); a.paths = l; this.approvals.set(m.id, a); return void this.post({ t: "approve", id: m.id, kind, folders: l, always: true }); }
     // Envio de teste: o Venom só acessa servidor local que o próprio agente abriu. Se o .env indicar produção, pergunta uma vez por conversa.
-    const probe = kind === "command" && a.http && atEnd() && (this.httpOk || (agent && !project.risky(folder())));
+    const probe = kind === "command" && a.http && atEnd() && (this.httpOk || (agent && !project.risky(folder()) && (a.page || !comandos.effects(a.command))));
     if (known || free || probe) return void this.send({ type: "extension_ui_response", id: m.id, confirmed: true });
     // Revisão automática, como no Cursor: uma IA rápida libera o que é rotina. O que é sério nem chega nela.
-    if (kind === "command" && !a.http && agent && run === "auto" && this.tier === "cloud" && this.cloudOk && this.bridge && !a.judged) {
-      a.why = project.risky(folder()) || comandos.serious(a.command, folder());
-      if (!a.why) { this.post({ t: "status", v: "Conferindo o comando…" }); return void this.judge(a.command).then((r) => { if (this.stopped || !this.proc) return this.send({ type: "extension_ui_response", id: m.id, confirmed: false }); if (r.ok) { this.post({ t: "status", v: "Rodando…" }); return this.send({ type: "extension_ui_response", id: m.id, confirmed: true }); } this.card(m, a, kind, r.why); }); }
+    if (kind === "command" && !a.page && agent && run === "auto" && this.tier === "cloud" && this.cloudOk && this.bridge && !a.judged) {
+      a.why = project.risky(folder()) || (a.http ? "" : comandos.serious(a.command, folder(), this.reach));
+      if (!a.why) { this.post({ t: "status", v: "Conferindo o comando…" }); return void this.judge(a.command, ports).then((r) => { if (this.stopped || !this.proc) return this.send({ type: "extension_ui_response", id: m.id, confirmed: false }); if (r.ok) { this.post({ t: "status", v: "Rodando…" }); return this.send({ type: "extension_ui_response", id: m.id, confirmed: true }); } this.card(m, a, kind, r.why); }); }
     }
     this.card(m, a, kind, a.why);
   }
@@ -291,14 +291,16 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
     this.post({ t: "status", v: "Olhando como ficou…" });
     try { const r = (await this.oneShot("venom-visao", look.CRITIC, [{ text: `Tela: ${pic.title || "sem título"}, ${pic.small ? "celular, 390 px" : "computador, 1280 px"}. O que o usuário pediu: ${String(this.goal || "").slice(0, 600)}` }, { inlineData: { mimeType: "image/jpeg", data: pic.data } }], AbortSignal.timeout(45000))).trim().slice(0, 2500); return r ? `${text}\n\nRevisão visual, de um revisor que viu a tela:\n${r}\nConserte os problemas sérios e abra a página de novo. Pare quando a nota for 8 ou mais, ou depois de 3 rodadas na mesma tela.` : text; } catch { return text; }
   }
-  async judge(command) {
-    try { return comandos.verdict(await this.oneShot("venom-rapido", comandos.JUDGE, [{ text: JSON.stringify({ pasta: folder(), sistema: process.platform === "win32" ? "Windows, com Git Bash" : process.platform, pedido: String(this.goal || "").slice(0, 1500), comando: command }) }], AbortSignal.timeout(12000))); } catch { return { ok: false, why: "" }; }
+  async judge(command, ports) {
+    const ask = JSON.stringify({ pasta: folder(), sistema: process.platform === "win32" ? "Windows, com Git Bash" : process.platform, pedido: String(this.goal || "").slice(0, 1500), pedidos_depois: (this.later || []).slice(-3), fatos: comandos.facts(folder(), ports, this.reach), ja_aprovados: (this.passed || []).slice(-8), comando: command });
+    // Uma falha de rede ou uma resposta fora do formato não vira pergunta para você na primeira vez.
+    for (let i = 0; i < 2; i++) { if (this.stopped) break; try { const v = comandos.verdict(await this.oneShot("venom-rapido", comandos.JUDGE, [{ text: ask }], AbortSignal.timeout(12000))); if (v.ok || v.why) return v; } catch {} } return { ok: false, why: "a conferência automática não respondeu" };
   }
   card(m, a, kind, why) {
     this.approvals.set(m.id, a);
     // O Ollama descarrega o modelo após 5 min parado. Segura enquanto espera você, para não reler a conversa toda.
     if (this.ids && this.tier !== "cloud") ollama("/api/generate", { model: this.ids[this.tier], keep_alive: "30m" }).catch(() => {});
-    this.post({ t: "approve", id: m.id, why: kind === "command" && why ? why : undefined, kind, path: a.path ? relOf(a.path) : undefined, command: a.command, live: a.live, http: a.http, page: a.page, warn: (a.live || a.http) && project.risky(folder()) ? `Cuidado: ${project.risky(folder())}. ${a.http ? "Este envio pode ter efeito de verdade." : "Este programa roda no projeto real."}` : undefined, reads: kind === "mcp" && a.reads === true && !!a.server, kinds: a.kinds || undefined, always: kind === "mcp" || (kind === "command" && atEnd()), title: a.title, detail: kind === "mcp" ? `${a.tool}\n${JSON.stringify(a.input, null, 2)}`.slice(0, 4000) : a.tool ? a.tool + " " + JSON.stringify(a.input) : undefined, isNew: kind === "write" && !a.old, preview: a.next === undefined ? undefined : lineDiff(a.old, a.next) });
+    this.post({ t: "approve", id: m.id, why: kind === "command" && why ? why : undefined, kind, path: a.path ? relOf(a.path) : undefined, command: a.command, live: a.live, http: a.http, page: a.page, warn: (a.live || a.http) && project.risky(folder()) ? `Cuidado: ${project.risky(folder())}. ${a.http ? "Este envio pode ter efeito de verdade." : "Este programa roda no projeto real."}` : undefined, reads: kind === "mcp" && a.reads === true && !!a.server, kinds: a.kinds || undefined, always: kind === "mcp" || (kind === "command" && atEnd() && !/(PASS\w*|SENHA|SECRET|TOKEN|API_?KEY)\s*=\s*[^\s$]/i.test(String(a.command))), title: a.title, detail: kind === "mcp" ? `${a.tool}\n${JSON.stringify(a.input, null, 2)}`.slice(0, 4000) : a.tool ? a.tool + " " + JSON.stringify(a.input) : undefined, isNew: kind === "write" && !a.old, preview: a.next === undefined ? undefined : lineDiff(a.old, a.next) });
   }
   // Pastas de outros projetos, só para leitura. A lista vai para um arquivo que a trava consulta a cada pedido.
   get reach() { return [...new Set([...(this.ctx.workspaceState.get("readable") || []), ...(this.lent || [])])]; }
@@ -310,12 +312,12 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
     if (ask.length && cfg().get("folders.ask") === false) { await this.lend(ask); this.post({ t: "note", v: `Lendo também, sem alterar: ${ask.join(", ")}` }); } else if (ask.length) { const id = "pastas-" + crypto.randomBytes(5).toString("hex"); await new Promise((done) => { this.approvals.set(id, { kind: "folder", paths: ask, done }); this.post({ t: "approve", id, kind: "folder", folders: ask, always: true }); }); }
     const got = dirs.filter((d) => this.reach.some((r) => regras.within(r, d))); return got.length ? `\n\n[Outros projetos que você pode ler, sem alterar]\n${got.map((d) => "- " + d.replace(/\\/g, "/")).join("\n")}\nUse read, ls, find e grep com o caminho completo, com barra normal.` : "";
   }
-  answer(id, ok, always) { const a = this.approvals.get(id); if (!this.approvals.delete(id)) return; if (a.kind === "folder") { const end = () => (a.done ? a.done() : this.send({ type: "extension_ui_response", id, confirmed: !!ok })); return void (ok ? this.lend(a.paths, always).then(end, end) : end()); } if (ok && always && a.kind === "mcp") this.ctx.workspaceState.update("mcpOk", [...new Set([...(this.ctx.workspaceState.get("mcpOk") || []), always === "reads" && a.reads === true && a.server ? "leitura:" + a.server : a.tag])]); if (ok && always && a.http) this.httpOk = true; else if (ok && always && a.kind === "command") this.ctx.workspaceState.update("commands", [...new Set([...(this.ctx.workspaceState.get("commands") || []), ...(always === "kind" && a.kinds ? a.kinds : [String(a.command).trim()])])]); this.send({ type: "extension_ui_response", id, confirmed: !!ok }); }
+  answer(id, ok, always) { const a = this.approvals.get(id); if (!this.approvals.delete(id)) return; if (ok && a.kind === "command" && !a.page) this.passed = [...(this.passed || []), String(a.command).slice(0, 400)].slice(-20); if (a.kind === "folder") { const end = () => (a.done ? a.done() : this.send({ type: "extension_ui_response", id, confirmed: !!ok })); return void (ok ? this.lend(a.paths, always).then(end, end) : end()); } if (ok && always && a.kind === "mcp") this.ctx.workspaceState.update("mcpOk", [...new Set([...(this.ctx.workspaceState.get("mcpOk") || []), always === "reads" && a.reads === true && a.server ? "leitura:" + a.server : a.tag])]); if (ok && always && a.http) this.httpOk = true; else if (ok && always && a.kind === "command") this.ctx.workspaceState.update("commands", [...new Set([...(this.ctx.workspaceState.get("commands") || []), ...(always === "kind" && a.kinds ? a.kinds : [String(a.command).trim()])])]); this.send({ type: "extension_ui_response", id, confirmed: !!ok }); }
   // Provedor do Gemini para o agente: aponta para a ponte local, sem a chave.
   async gemini(cwd) {
     this.bridge?.stop(); this.bridge = null; this.cloudOk = false; this.sessionCloud = false;
     const m = cfg().get("cloudModel"); if (!m || !(await cloudOn(this.ctx))) return {};
-    this.bridge = new cloud.Bridge({ extra: () => extras(this.ctx), key: () => this.ctx.secrets.get("venom.gemini"), model: () => m, root: () => cwd, allowed: () => this.cloudOk, note: (v) => this.post({ t: "note", v }), status: (v) => this.quiet || this.post({ t: "status", v }), used: (x) => this.usage?.add(x), log: (v) => { try { const f = path.join(this.ctx.globalStorageUri.fsPath, "gemini.log"); if (fs.existsSync(f) && fs.statSync(f).size > 200000) fs.writeFileSync(f, ""); fs.appendFileSync(f, `${new Date().toISOString()} ${v}\n`); } catch {} } }); // só horários e códigos, nunca o conteúdo
+    this.bridge = new cloud.Bridge({ extra: () => extras(this.ctx), key: () => this.ctx.secrets.get("venom.gemini"), model: () => m, root: () => [cwd, ...this.reach], allowed: () => this.cloudOk, note: (v) => this.post({ t: "note", v }), status: (v) => this.quiet || this.post({ t: "status", v }), used: (x) => this.usage?.add(x), log: (v) => { try { const f = path.join(this.ctx.globalStorageUri.fsPath, "gemini.log"); if (fs.existsSync(f) && fs.statSync(f).size > 200000) fs.writeFileSync(f, ""); fs.appendFileSync(f, `${new Date().toISOString()} ${v}\n`); } catch {} } }); // só horários e códigos, nunca o conteúdo
     const baseUrl = await this.bridge.start(); this.ids.cloud = m; this.names.cloud = m;
     return { "venom-gemini": { baseUrl, api: "google-generative-ai", apiKey: "local", models: [m, "venom-rapido"].map((id) => ({ id, name: id, contextWindow: 100000, maxTokens: 32768 })) } };
   }
@@ -441,7 +443,7 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
   }
   // Um pedido completo: escolhe o modelo, executa e, se o rápido falhar, repete uma vez no forte.
   async task(text, extra = "", force, fresh, more) {
-    await this.start(); this.stopped = false; this.added = []; this.goal = text; this.seenPics = new Set(); if (!this.taught && look.fits(text, folder())) { this.taught = true; extra += `\n\n[Guia de interface. Siga em toda tela que criar ou mudar.]\n${look.GUIDE}`; } extra += await this.lookOutside(text); if (this.stopped) return { aborted: true };
+    await this.start(); this.stopped = false; this.added = []; this.goal = text; this.later = []; this.seenPics = new Set(); if (!this.taught && look.fits(text, folder())) { this.taught = true; extra += `\n\n[Guia de interface. Siga em toda tela que criar ou mudar.]\n${look.GUIDE}`; } extra += await this.lookOutside(text); if (this.stopped) return { aborted: true };
     if (!force) { const d = this.direct(text); if (d) return d; }
     this.post({ t: "status", v: "Preparando…" });
     const r = force ? { tier: force } : cfg().get("routing") === "auto" && this.sessionCloud && this.ids.cloud ? { tier: "cloud", auto: true } : await route(text);
@@ -534,7 +536,7 @@ if ((m.toolName === "write" || m.toolName === "edit") && m.args?.path) this.reme
     } finally { this.mapping = false; this.cloudOk = false; if (this.proc) await this.cmd({ type: "prompt", message: "/venom-modo normal" }, 15000).catch(() => this.kill()); }
   }
   // Mensagem no meio da tarefa: o agente lê depois da ação atual. Só vale enquanto o modelo está trabalhando.
-  async steer(text) { if (!this.proc || !this.busy || !this.settle || this.stopped) return false; await this.cmd({ type: "steer", message: text }, 10000); (this.added ??= []).push(text); return true; }
+  async steer(text) { if (!this.proc || !this.busy || !this.settle || this.stopped) return false; await this.cmd({ type: "steer", message: text }, 10000); (this.added ??= []).push(text); (this.later ??= []).push(String(text).slice(0, 600)); return true; }
   async prompt(text) { await this.start(); await this.cmd({ type: "prompt", message: text, ...(this.busy ? { streamingBehavior: "steer" } : {}) }); }
   // Uma etapa: conversa limpa, um pedido, e espera terminar.
   async step(text, fresh) {
@@ -620,7 +622,7 @@ class ChatView {
   }
   detach(w) { this.views.delete(w); }
   // Abre uma conversa salva, com a memória do agente.
-  load(id) { if (this.running) throw new Error("Espere a tarefa terminar ou clique em Parar."); const c = this.store.open(id); this.agent.kill(); if (this.agent.session !== c.session) { this.agent.lent = []; this.agent.httpOk = false; this.agent.taught = false; } this.agent.session = c.session; this.ctx.workspaceState.update("conversa", id); this.replay(); }
+  load(id) { if (this.running) throw new Error("Espere a tarefa terminar ou clique em Parar."); const c = this.store.open(id); this.agent.kill(); if (this.agent.session !== c.session) { this.agent.lent = []; this.agent.httpOk = false; this.agent.passed = []; this.agent.taught = false; } this.agent.session = c.session; this.ctx.workspaceState.update("conversa", id); this.replay(); }
   replay() { const c = this.store?.cur; this.post({ t: "replay", v: c?.events || [], points: (this.store?.points || []).map((p) => p.turn) }); }
   // Volta os arquivos para antes de um pedido. Restaurar também vira um ponto, então dá para desfazer.
   async rollback(turn) {
@@ -832,7 +834,7 @@ class ChatView {
     this.docs.set(u("old").query, a.old); this.docs.set(u("new").query, a.next);
     await vscode.commands.executeCommand("vscode.diff", u("old"), u("new"), `${path.basename(a.path)} (proposta do Venom)`, { preview: true });
   }
-  reset() { this.agent.kill(); this.agent.lent = []; this.agent.httpOk = false; this.agent.taught = false; this.agent.session = null; this.running = false; this.store?.close(); this.turn = null; this.moved = null; this.ctx.workspaceState.update("conversa", undefined); this.post({ t: "clear" }); }
+  reset() { this.agent.kill(); this.agent.lent = []; this.agent.httpOk = false; this.agent.passed = []; this.agent.taught = false; this.agent.session = null; this.running = false; this.store?.close(); this.turn = null; this.moved = null; this.ctx.workspaceState.update("conversa", undefined); this.post({ t: "clear" }); }
 }
 function context() {
   const e = vscode.window.activeTextEditor; if (!e || e.document.uri.scheme !== "file" || !folder()) return "";

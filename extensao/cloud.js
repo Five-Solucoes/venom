@@ -8,14 +8,23 @@ const setHost = (h) => (HOST = h); // usado só nos testes
 const PATTERNS = [/\bsk-or-v1-\w{20,}/g, /\bxai-[\w-]{20,}/g, /\bnvapi-[\w-]{20,}/g, /\b[0-9a-f]{32}\.[A-Za-z0-9]{16}\b/g, /AIza[\w-]{30,}/g, /\bAQ\.[\w-]{30,}/g, /\bsk-[\w-]{20,}/g, /\bgh[pousr]_\w{30,}/g, /\bAKIA[A-Z0-9]{16}\b/g, /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g];
 
 // Valores secretos do .env do projeto, para apagar do que sai mesmo que apareçam em outro arquivo.
-function envValues(root) {
+// Aceita vários projetos: o aberto e os que você liberou para leitura. Olha a raiz e uma pasta abaixo, como server/.env.
+function envValues(roots) {
+  const list = [].concat(roots).filter(Boolean), out = new Set(); if (!list.length) return [];
+  list.forEach((root, k) => {
+    envOf(root, k > 0).forEach((v) => out.add(v)); let dirs = []; try { dirs = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && !/^(node_modules|vendor|\.git|dist|build)$/.test(e.name)).slice(0, 80); } catch {}
+    for (const d of dirs) envOf(path.join(root, d.name), true).forEach((v) => out.add(v));
+  });
+  const where = list.join("\n").toLowerCase(); return [...out].filter((v) => !where.includes(v.toLowerCase())).sort((a, b) => b.length - a.length); // apagar um pedaço do caminho deixaria o agente perdido
+}
+function envOf(root, strict) {
   const out = new Set();
   let names = []; try { names = fs.readdirSync(root).filter((n) => /^\.env(\.|$)/i.test(n) && !/\.(example|sample|dist)$/i.test(n)); } catch {}
   for (const n of names) for (const l of (() => { try { return fs.readFileSync(path.join(root, n), "utf8").split(/\r?\n/); } catch { return []; } })()) {
-    const m = /^\s*(?:export\s+)?([A-Z0-9_]*(?:KEY|SECRET|PASS|PASSWORD|TOKEN|SENHA|CREDENTIAL|DSN|DATABASE_URL|USERNAME|HOST)[A-Z0-9_]*)\s*=\s*(.*?)\s*$/i.exec(l); if (!m) continue;
+    const m = /^\s*(?:export\s+)?([A-Z0-9_]*(?:KEY|SECRET|PASS|PASSWORD|TOKEN|SENHA|CREDENTIAL|DSN|DATABASE_URL|USERNAME|HOST)[A-Z0-9_]*)\s*=\s*(.*?)\s*$/i.exec(l); if (!m || (strict && !/KEY|SECRET|PASS|TOKEN|SENHA|CREDENTIAL|DSN|DATABASE_URL/i.test(m[1]))) continue;
     const v = m[2].replace(/^(["'])(.*)\1$/, "$2"); if (v.length >= 6 && !/^(localhost|127\.0\.0\.1|null|true|false|root)$/i.test(v)) out.add(v);
   }
-  return [...out].sort((a, b) => b.length - a.length);
+  return out;
 }
 function scrub(body, values) {
   let n = 0; for (const v of values) { const j = JSON.stringify(v).slice(1, -1); for (const x of new Set([j, v])) { const p = body.split(x); if (p.length > 1) { n += p.length - 1; body = p.join("[SEGREDO REMOVIDO]"); } } }
